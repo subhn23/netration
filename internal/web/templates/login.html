@@ -1,0 +1,15 @@
+{{template "head" (title . "Sign in")}}
+<body>
+<main class="login">
+  <div class="topbar">{{template "brand" .Brand}}{{template "theme"}}</div>
+  <div class="panel">
+    {{with .Error}}<p class="error" role="alert">{{icon "alert"}}{{.}}</p>{{end}}
+    <form method="post" action="/login">
+      <label class="field">Username <input name="username" autocomplete="username" autocapitalize="none" required></label>
+      <label class="field">Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="primary">Sign in{{icon "signin"}}</button>
+    </form>
+  </div>
+</main>
+</body>
+</html>

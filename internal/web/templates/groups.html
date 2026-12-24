@@ -1,0 +1,59 @@
+{{template "top" .}}{{with .Data}}
+<p class="subtle">Speeds are in Mbps and shared by all of a user's devices. An empty speed or local quota means unlimited.</p>
+{{if not .HasLocal}}<p class="subtle">The local network limits take effect once you list your local networks on the <a href="/admin/network">Network</a> page. Until then, everything counts as internet.</p>{{end}}
+{{range .Groups}}
+<su-card>
+  <div class="card-head"><h2>{{icon "speed"}}{{.Name}}</h2><span class="subtle">{{size .QuotaBytes}} internet, {{.Period}} · {{.DeviceLimit}} device(s) per user</span></div>
+  <form method="post" action="/admin/groups/{{.ID}}">
+    <h3>Internet</h3>
+    <div class="fields">
+      <su-text-field class="narrow" label="Quota (GB)" name="quota_gb" value="{{gbvalue .QuotaBytes}}"></su-text-field>
+      <su-text-field class="narrow" label="Download" name="down_mbps" value="{{mbps .DownKbps}}"></su-text-field>
+      <su-text-field class="narrow" label="Upload" name="up_mbps" value="{{mbps .UpKbps}}"></su-text-field>
+      <su-text-field label="Devices with internet" name="internet_devices" value="{{if .InternetDevices}}{{.InternetDevices}}{{end}}" helper="Empty: every device"></su-text-field>
+    </div>
+    <h3>Local network</h3>
+    <div class="fields">
+      <su-text-field class="narrow" label="Quota (GB)" name="local_quota_gb" value="{{gbvalue .LocalQuotaBytes}}"></su-text-field>
+      <su-text-field class="narrow" label="Download" name="local_down_mbps" value="{{mbps .LocalDownKbps}}"></su-text-field>
+      <su-text-field class="narrow" label="Upload" name="local_up_mbps" value="{{mbps .LocalUpKbps}}"></su-text-field>
+      <su-text-field label="Devices signed in" name="devices" value="{{.DeviceLimit}}" helper="All can use local"></su-text-field>
+    </div>
+    <h3>When a quota runs out</h3>
+    <div class="fields">
+      <nr-select label="Action" name="action" value="{{.ExhaustAction}}" options='[{"value":"block","label":"Block"},{"value":"throttle","label":"Slow down"}]'></nr-select>
+      <su-text-field class="narrow" label="Slow speed" name="throttle_mbps" value="{{mbps .ThrottleKbps}}"></su-text-field>
+      <su-button type="submit" kind="tertiary">Save{{btnicon "save"}}</su-button>
+    </div>
+  </form>
+</su-card>
+{{end}}
+<su-card><h2>{{icon "plus"}}Add a group</h2>
+  <form method="post" action="/admin/groups">
+    <div class="fields">
+      <su-text-field label="Name" name="name" required></su-text-field>
+      <nr-select label="Quotas reset every" name="period" value="monthly" options='[{"value":"daily","label":"Day"},{"value":"weekly","label":"Week"},{"value":"monthly","label":"Month"}]'></nr-select>
+    </div>
+    <h3>Internet</h3>
+    <div class="fields">
+      <su-text-field class="narrow" label="Quota (GB)" name="quota_gb" required></su-text-field>
+      <su-text-field class="narrow" label="Download" name="down_mbps"></su-text-field>
+      <su-text-field class="narrow" label="Upload" name="up_mbps"></su-text-field>
+      <su-text-field label="Devices with internet" name="internet_devices" helper="Empty: every device"></su-text-field>
+    </div>
+    <h3>Local network</h3>
+    <div class="fields">
+      <su-text-field class="narrow" label="Quota (GB)" name="local_quota_gb"></su-text-field>
+      <su-text-field class="narrow" label="Download" name="local_down_mbps"></su-text-field>
+      <su-text-field class="narrow" label="Upload" name="local_up_mbps"></su-text-field>
+      <su-text-field label="Devices signed in" name="devices" value="2" required></su-text-field>
+    </div>
+    <h3>When a quota runs out</h3>
+    <div class="fields">
+      <nr-select label="Action" name="action" value="block" options='[{"value":"block","label":"Block"},{"value":"throttle","label":"Slow down"}]'></nr-select>
+      <su-text-field class="narrow" label="Slow speed" name="throttle_mbps"></su-text-field>
+      <su-button type="submit">Add group{{btnicon "plus"}}</su-button>
+    </div>
+  </form>
+</su-card>
+{{end}}{{template "bottom"}}

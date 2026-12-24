@@ -1,0 +1,40 @@
+{{define "devicelist"}}{{$list := .}}
+<div class="devices">
+{{range .Devices}}
+<div class="device{{if .BlockedBy}} is-blocked{{else if .Online}} is-online{{end}}">
+  <div class="device-head"><span class="kind {{.Kind}}">{{icon .Kind}}</span><strong>{{.Name}}</strong></div>
+  <div class="tags">
+    {{if .ThisDevice}}<span class="chip here">{{icon "address"}}This device</span>{{end}}
+    {{if .BlockedBy}}<span class="chip bad">{{icon "disable"}}Blocked by {{if eq .BlockedBy "admin"}}administrator{{else if $list.ForUser}}you{{else}}user{{end}}</span>
+    {{else if .Online}}<span class="chip good">{{icon "wifi"}}Online</span>{{else}}<span class="chip">{{icon "offline"}}Offline</span>{{end}}
+    {{if eq .Access "Internet"}}<span class="chip net">{{icon "globe"}}Internet</span>{{else if .Access}}<span class="chip warned">{{icon "nointernet"}}{{.Access}}</span>{{end}}
+    {{if .Remembered}}<span class="chip kept">{{icon "pin"}}Stays signed in</span>{{end}}
+  </div>
+  <dl>
+    <dt>{{icon "system"}}Operating system</dt><dd>{{or .OS "Not known"}}</dd>
+    <dt>{{icon .Kind}}Type</dt><dd>{{or .Type "Not known"}}{{with .Model}} · {{.}}{{end}}{{with .Browser}} · {{.}}{{end}}</dd>
+    <dt>{{icon "hash"}}MAC address</dt><dd class="mono">{{.MAC}}{{if .PrivateMAC}} <span class="subtle">(private)</span>{{end}}</dd>
+    {{if .Online}}<dt>{{icon "address"}}IP address</dt><dd class="mono">{{.IP}}</dd>{{end}}
+    <dt>{{icon "today"}}First seen</dt><dd>{{.FirstSeen.Format "02 Jan 2006 15:04"}}</dd>
+    <dt>{{icon "clock"}}Last seen</dt><dd>{{if .Online}}Now{{else}}{{.LastSeen.Format "02 Jan 2006 15:04"}}{{end}}</dd>
+  </dl>
+  {{if not .BlockedBy}}
+  {{if or .Online .Remembered}}
+  <form method="post" action="{{$list.Action}}/signout"><input type="hidden" name="mac" value="{{.MAC}}">
+    <button class="action">{{icon "signout"}}Sign out{{if .Remembered}} and forget{{end}}</button></form>
+  {{end}}
+  <details class="confirm"><summary>{{icon "disable"}}Block this device…</summary>
+    <form method="post" action="{{$list.Action}}/block"><input type="hidden" name="mac" value="{{.MAC}}">
+      <p>{{if .ThisDevice}}This is the device you are using. It will go offline, and you will need another device to unblock it.
+        {{else}}{{.Name}} will go offline and cannot use this account until it is unblocked.{{end}}</p>
+      <button class="action bad">Yes, block {{.Name}}</button></form>
+  </details>
+  {{else if and $list.ForUser (eq .BlockedBy "admin")}}<p class="subtle">Ask an administrator to unblock it.</p>
+  {{else}}
+  <form method="post" action="{{$list.Action}}/unblock"><input type="hidden" name="mac" value="{{.MAC}}">
+    <button class="action">{{icon "check"}}Unblock</button></form>
+  {{end}}
+</div>
+{{else}}<p class="subtle">No device has used this account yet.</p>{{end}}
+</div>
+{{end}}

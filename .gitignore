@@ -1,0 +1,5 @@
+/netration
+*.db*
+*.env
+*.pem
+.victoria-logs-linux

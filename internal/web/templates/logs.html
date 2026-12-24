@@ -1,0 +1,42 @@
+{{template "top" .}}{{with .Data}}
+{{range .Problems}}<su-notification status="error" heading="Logs may be incomplete">{{.}}</su-notification>{{end}}
+<su-card>
+  <form method="get" action="/admin/logs" class="fields">
+    <nr-select label="Type" name="type" value="{{or (.Query.Get "type") "all"}}" options="{{.TypeOptions}}"></nr-select>
+    <su-text-field label="User" name="user" value="{{.Query.Get "user"}}"></su-text-field>
+    <su-text-field label="IP or MAC address" name="address" value="{{.Query.Get "address"}}"></su-text-field>
+    <su-text-field label="Text" name="text" value="{{.Query.Get "text"}}"></su-text-field>
+    <div class="dates"><div class="caption">Dates</div>
+      <details><summary>{{icon "today"}}<span>{{with .Query.Get "dates"}}{{.}}{{else}}Any time{{end}}</span></summary>
+        <su-date-range-picker label="Choose the first and last day" name="dates" value="{{.Query.Get "dates"}}"></su-date-range-picker>
+      </details></div>
+    <su-text-field class="narrow" label="From time" name="from_time" placeholder="00:00" value="{{.Query.Get "from_time"}}"></su-text-field>
+    <su-text-field class="narrow" label="To time" name="to_time" placeholder="23:59" value="{{.Query.Get "to_time"}}"></su-text-field>
+    <su-button type="submit">Search{{btnicon "search"}}</su-button>
+    <a class="with-icon" href="{{.Export}}">{{icon "download"}}Download CSV</a>
+  </form>
+</su-card>
+<su-card>
+  <p class="subtle">Newest first, at most 500 shown. New entries take a few seconds to appear. Searches and downloads are recorded.</p>
+  <div class="scroll"><table>
+    <tr><th>Time</th><th>Type</th><th>Who</th><th>Address</th><th>Message</th></tr>
+    {{range .Entries}}
+    <tr><td class="mono">{{.Time.Format "02 Jan 15:04:05"}}</td><td><su-tag>{{.Type}}</su-tag></td>
+      <td>{{.User}}{{with .Admin}}{{.}} <span class="subtle">(admin)</span>{{end}}</td><td class="mono">{{.IP}}{{with .MAC}}<br><span class="subtle">{{.}}</span>{{end}}</td>
+      <td style="overflow-wrap:anywhere">{{.Message}}</td></tr>
+    {{else}}<tr><td colspan="5" class="subtle">Nothing found.</td></tr>{{end}}
+  </table></div>
+</su-card>
+<su-card><h2>{{icon "settings"}}Settings</h2>
+  <form method="post" action="/admin/logs/settings">
+    <div class="fields">
+      <su-text-field class="narrow" label="Keep for (days)" name="days" value="{{.Settings.Days}}" required></su-text-field>
+      <su-text-field class="narrow" label="At most (GB)" name="max_gb" value="{{.Settings.MaxGB}}" required></su-text-field>
+      <su-text-field label="Syslog senders (IPs)" name="syslog_sources" value="{{.Sources}}" helper="Send to UDP port 5514"></su-text-field>
+    </div>
+    <su-checkbox name="connections"{{if .Settings.Connections}} checked{{end}}>Record connections (who reached which address)</su-checkbox>
+    <su-button type="submit">Save{{btnicon "save"}}</su-button>
+  </form>
+  <p class="subtle">DNS lookup logging is switched on the Network page.</p>
+</su-card>
+{{end}}{{template "bottom"}}

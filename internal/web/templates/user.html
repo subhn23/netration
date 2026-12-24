@@ -1,0 +1,22 @@
+{{template "top" .}}{{with .Data}}
+<p><a href="/admin/users">← All users</a></p>
+<su-card>
+  <div class="card-head"><h2>{{icon "users"}}{{.Status.User.Username}}</h2>
+    <span class="subtle">{{.Status.User.Group.Name}}{{if not .Status.User.Enabled}} · <span class="chip bad">User blocked</span>{{end}}</span></div>
+  <p>Internet: {{size .Status.Used}} used, {{size .Status.Remaining}} left.{{if .Status.HasLocal}} Local network: {{size .Status.LocalUsed}} used.{{end}}</p>
+</su-card>
+<su-card><div id="usage"><h2>{{icon "chart"}}{{if eq .Usage.Scope "local"}}Local network{{else}}Internet{{end}} use</h2>
+  {{template "usage" .Usage}}
+</div></su-card>
+<su-card><h2>{{icon "device"}}Devices that have used this account</h2>
+  <p class="subtle">Operating system and type are what the device's browser reported at sign-in. Phones can use a different private MAC address on each network.</p>
+  {{template "devicelist" .List}}
+</su-card>
+<su-card><h2>{{icon "key"}}Reset password</h2>
+  <p class="subtle">All of this user's devices are signed out and forgotten. Tell them the new password; they can change it under My account.</p>
+  <form method="post" action="/admin/users/{{.Status.User.ID}}/password" class="fields">
+    <su-text-field label="New password (8 or more)" name="password" type="password" required></su-text-field>
+    <su-button type="submit" kind="tertiary">Reset password{{btnicon "key"}}</su-button>
+  </form>
+</su-card>
+{{end}}{{template "bottom"}}

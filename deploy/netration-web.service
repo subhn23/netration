@@ -1,0 +1,23 @@
+[Unit]
+Description=NetRation portal, admin screen and quota engine
+After=netration-agent.service
+Requires=netration-agent.service
+
+[Service]
+User=netration
+Group=netration
+StateDirectory=netration
+StateDirectoryMode=0700
+# Root-readable only; contains NETRATION_ADMIN_PASSWORD=...
+EnvironmentFile=/etc/netration/web.env
+ExecStart=/usr/local/bin/netration web -lan lan0 \
+    -url https://portal.example.org:8443 \
+    -cert /etc/netration/tls/fullchain.pem \
+    -key /etc/netration/tls/privkey.pem
+Restart=always
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

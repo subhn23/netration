@@ -1,0 +1,60 @@
+/* Generated from lib/src/tokens.dart by tool/gen_tokens.mjs. Do not edit. */
+:root, [data-theme='light'] {
+  --su-background: #F4F4F4;
+  --su-layer: #FFFFFF;
+  --su-layer-raised: #E8E8E8;
+  --su-border: #C6C6C6;
+  --su-border-strong: #8D8D8D;
+  --su-text: #161616;
+  --su-text-subtle: #525252;
+  --su-accent: #0F62FE;
+  --su-on-accent: #FFFFFF;
+  --su-accent-text: #0043CE;
+  --su-focus: #0F62FE;
+  --su-secondary: #393939;
+  --su-on-secondary: #FFFFFF;
+  --su-positive: #198038;
+  --su-notice: #8E6A00;
+  --su-negative: #DA1E28;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+  --su-background: #161616;
+  --su-layer: #262626;
+  --su-layer-raised: #393939;
+  --su-border: #525252;
+  --su-border-strong: #8D8D8D;
+  --su-text: #F4F4F4;
+  --su-text-subtle: #C6C6C6;
+  --su-accent: #0F62FE;
+  --su-on-accent: #FFFFFF;
+  --su-accent-text: #78A9FF;
+  --su-focus: #FFFFFF;
+  --su-secondary: #6F6F6F;
+  --su-on-secondary: #FFFFFF;
+  --su-positive: #42BE65;
+  --su-notice: #F1C21B;
+  --su-negative: #FF8389;
+    color-scheme: dark;
+  }
+}
+[data-theme='dark'] {
+  --su-background: #161616;
+  --su-layer: #262626;
+  --su-layer-raised: #393939;
+  --su-border: #525252;
+  --su-border-strong: #8D8D8D;
+  --su-text: #F4F4F4;
+  --su-text-subtle: #C6C6C6;
+  --su-accent: #0F62FE;
+  --su-on-accent: #FFFFFF;
+  --su-accent-text: #78A9FF;
+  --su-focus: #FFFFFF;
+  --su-secondary: #6F6F6F;
+  --su-on-secondary: #FFFFFF;
+  --su-positive: #42BE65;
+  --su-notice: #F1C21B;
+  --su-negative: #FF8389;
+  color-scheme: dark;
+}

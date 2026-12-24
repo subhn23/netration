@@ -1,0 +1,57 @@
+{{template "top" .}}{{with .Data}}
+<su-card>
+  <div class="card-head"><h2>{{icon "network"}}DHCP and DNS</h2>
+    <span>{{if .Status.Running}}<su-tag status="success">Running</su-tag>{{else}}<su-tag status="error">Stopped</su-tag>{{end}} <span class="subtle">{{.Status.Subnet}}</span></span></div>
+  {{with .Status.Error}}<su-notification status="error" heading="DHCP problem">{{.}}</su-notification>{{end}}
+  <form method="post" action="/admin/dhcp">
+    <su-checkbox name="enabled"{{if .Config.Enabled}} checked{{end}}>Serve DHCP and DNS</su-checkbox>
+    <div class="fields">
+      <su-text-field label="First address" name="range_start" value="{{.Config.RangeStart}}" required></su-text-field>
+      <su-text-field label="Last address" name="range_end" value="{{.Config.RangeEnd}}" required></su-text-field>
+      <su-text-field class="narrow" label="Lease hours" name="lease_hours" value="{{.Config.LeaseHours}}" required></su-text-field>
+    </div>
+    <su-checkbox name="log_queries"{{if .Config.LogQueries}} checked{{end}}>Log DNS lookups (records which sites devices visit)</su-checkbox>
+    <su-button type="submit">Save and restart{{btnicon "save"}}</su-button>
+  </form>
+</su-card>
+
+<su-card><h2>{{icon "groups"}}Local networks</h2>
+  <p class="subtle">Traffic to these addresses counts against the local limits, everything else against internet. Only traffic that passes through this server can be counted: a server on the same switch or Wi-Fi network as the user is reached directly, so put local servers on a different network, such as behind the edge router.</p>
+  <form method="post" action="/admin/local-networks" class="stack">
+    <su-text-field label="One per line, such as 192.168.1.0/24" name="networks" value="{{.Local}}" rows="3"></su-text-field>
+    <su-button type="submit">Save{{btnicon "save"}}</su-button>
+  </form>
+</su-card>
+
+<su-card><h2>{{icon "device"}}Connected devices</h2>
+  <div><table class="wide">
+    <tr><th>Name</th><th>IP address</th><th>MAC address</th><th>Approve without sign in</th></tr>
+    {{range $l := .Status.Leases}}
+    <tr><td>{{$l.Hostname}}</td><td class="mono">{{$l.IP}}</td><td class="mono">{{$l.MAC}}</td>
+      <td><form method="post" action="/admin/devices" class="fields">
+        <input type="hidden" name="mac" value="{{$l.MAC}}">
+        <su-text-field label="Label" name="label" value="{{$l.Hostname}}" required></su-text-field>
+        <nr-select inflow label="Account" name="user" options="{{$.Data.UserOptions}}"></nr-select>
+        <su-button type="submit" kind="tertiary">Approve{{btnicon "check"}}</su-button>
+      </form></td></tr>
+    {{else}}<tr><td colspan="4" class="subtle">No devices have an address.</td></tr>{{end}}
+  </table></div>
+</su-card>
+
+<su-card><h2>{{icon "check"}}Approved devices</h2>
+  <p class="subtle">These go online without signing in, using the account's quota, speed and device limit. Anyone who copies a device's MAC address gets the same access.</p>
+  <div class="scroll"><table>
+    <tr><th>Label</th><th>MAC address</th><th>Account</th><th></th></tr>
+    {{range .Devices}}
+    <tr><td>{{.Label}}</td><td class="mono">{{.MAC}}</td><td>{{.Username}}</td>
+      <td><div class="row-actions"><form method="post" action="/admin/devices/remove"><input type="hidden" name="mac" value="{{.MAC}}"><su-button type="submit" kind="ghost">Remove{{btnicon "trash"}}</su-button></form></div></td></tr>
+    {{else}}<tr><td colspan="4" class="subtle">None.</td></tr>{{end}}
+  </table></div>
+  <form method="post" action="/admin/devices" class="fields">
+    <su-text-field label="MAC address" name="mac" required></su-text-field>
+    <su-text-field label="Label" name="label" required></su-text-field>
+    <nr-select label="Account" name="user" options="{{.UserOptions}}" required></nr-select>
+    <su-button type="submit">Approve{{btnicon "check"}}</su-button>
+  </form>
+</su-card>
+{{end}}{{template "bottom"}}

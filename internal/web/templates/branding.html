@@ -1,0 +1,20 @@
+{{template "top" .}}
+<su-card><h2>{{icon "branding"}}Make it yours</h2>
+  <p class="subtle">The name, logo and colour appear on the admin screens and the user sign-in page.</p>
+  <form method="post" action="/admin/branding" enctype="multipart/form-data" class="stack">
+    <su-text-field label="Name" name="name" value="{{.Brand.Name}}"></su-text-field>
+    <fieldset class="swatches"><legend class="caption">Accent colour</legend>
+      {{range .Data.Presets}}<label title="{{.Name}}"><input type="radio" name="accent" value="{{.Colour}}"{{if eq .Colour $.Brand.Accent}} checked{{end}}>
+        <svg viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" fill="{{.Colour}}"/></svg><span class="sr">{{.Name}}</span></label>{{end}}
+    </fieldset>
+    <su-text-field label="Or your own colour (#RRGGBB)" name="custom" value="{{.Brand.Accent}}" helper="This wins over the swatches. Clear it to use one."></su-text-field>
+    {{with .Brand.LogoURL}}<div class="logo-now"><img src="{{.}}" alt="Current logo"></div>
+    <su-checkbox name="remove_logo">Remove the logo</su-checkbox>{{end}}
+    <su-file-upload label="Logo (PNG or JPEG, up to 200 kB)" name="logo" accept="image/png,image/jpeg" max-size="200000"></su-file-upload>
+    <su-text-field label="Welcome message on the sign-in page" name="welcome" value="{{.Brand.Welcome}}"></su-text-field>
+    <su-text-field label="Notice below the form (terms, logging)" name="notice" value="{{.Brand.Notice}}" rows="3"></su-text-field>
+    <su-text-field label="Help contact" name="support" value="{{.Brand.Support}}"></su-text-field>
+    <su-button type="submit">Save{{btnicon "save"}}</su-button>
+  </form>
+</su-card>
+{{template "bottom"}}

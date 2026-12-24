@@ -1,0 +1,37 @@
+{{template "top" .}}{{with .Data}}
+<su-card><h2>{{icon "device"}}Online now</h2>
+  <div class="scroll"><table>
+    <tr><th>User</th><th>IP address</th><th>MAC address</th><th>Since</th><th></th></tr>
+    {{range .Sessions}}
+    <tr><td><a href="/admin/users/{{.UserID}}">{{.Username}}</a></td><td class="mono">{{.IP}}</td><td class="mono">{{.MAC}}</td><td>{{.Started.Format "02 Jan 15:04"}}</td>
+      <td><div class="row-actions"><form method="post" action="/admin/sessions/{{.ID}}/disconnect"><su-button type="submit" kind="ghost">Disconnect{{btnicon "disconnect"}}</su-button></form><form method="post" action="/admin/users/{{.UserID}}/block"><su-button type="submit" kind="ghost">Block user{{btnicon "disable"}}</su-button></form></div></td></tr>
+    {{else}}<tr><td colspan="5" class="subtle">Nobody is online.</td></tr>{{end}}
+  </table></div>
+</su-card>
+
+<su-card><h2>{{icon "plus"}}Add a user</h2>
+  {{if .Groups}}
+  <form method="post" action="/admin/users" class="fields">
+    <su-text-field label="Username" name="username" required></su-text-field>
+    <su-text-field label="Password (8 or more)" name="password" type="password" required></su-text-field>
+    <nr-select label="Group" name="group" options="{{.GroupOptions}}" required></nr-select>
+    <su-button type="submit">Add user{{btnicon "plus"}}</su-button>
+  </form>
+  {{else}}<p>Add a <a href="/admin/groups">group</a> first.</p>{{end}}
+</su-card>
+
+<su-card><h2>{{icon "users"}}All users</h2>
+  <div class="scroll"><table>
+    <tr><th>User</th><th>Group</th><th class="num">Internet used</th><th class="num">Left</th>{{if .HasLocal}}<th class="num">Local used</th>{{end}}<th class="num">Devices</th><th></th></tr>
+    {{range .Users}}
+    <tr><td><a href="/admin/users/{{.User.ID}}">{{.User.Username}}</a> {{if not .User.Enabled}}<su-tag status="error">Blocked</su-tag>{{end}}</td><td>{{.User.Group.Name}}</td>
+      <td class="num">{{size .Used}}</td><td class="num">{{size .Remaining}}</td>{{if $.Data.HasLocal}}<td class="num">{{size .LocalUsed}}{{if .User.Group.LocalQuotaBytes}} of {{size .User.Group.LocalQuotaBytes}}{{end}}</td>{{end}}<td class="num">{{.Online}}</td>
+      <td><div class="row-actions">
+        <form method="post" action="/admin/users/{{.User.ID}}/topup"><label class="field"><input name="gb" inputmode="decimal" autocomplete="off" required aria-label="GB to add to {{.User.Username}}" placeholder="GB" title="Adds internet data"></label><su-button type="submit" kind="tertiary">Top up{{btnicon "plus"}}</su-button></form>
+        {{if .User.Enabled}}<form method="post" action="/admin/users/{{.User.ID}}/block"><su-button type="submit" kind="ghost">Block{{btnicon "disable"}}</su-button></form>
+        {{else}}<form method="post" action="/admin/users/{{.User.ID}}/unblock"><su-button type="submit" kind="ghost">Unblock{{btnicon "check"}}</su-button></form>{{end}}
+      </div></td></tr>
+    {{else}}<tr><td colspan="7" class="subtle">No users yet.</td></tr>{{end}}
+  </table></div>
+</su-card>
+{{end}}{{template "bottom"}}

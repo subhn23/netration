@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="4 4 56 56" fill="none">
+  <!-- A network signal inside a ring cut into shares: each user's ration.
+       No background; mid tones read on light and dark surfaces alike. -->
+  <g stroke-width="7">
+    <path stroke="#E8860C" d="M34 9.100A23 23 0 0 1 52.900 41.800"/>
+    <path stroke="#E0457B" d="M50.900 45.200A23 23 0 0 1 13.100 45.200"/>
+    <path stroke="#009D9A" d="M11.100 41.800A23 23 0 0 1 30 9.100"/>
+  </g>
+  <g stroke="#2F7BFF" stroke-width="5" stroke-linecap="square">
+    <path d="M20.500 29.500a16 16 0 0 1 23 0"/>
+    <path d="M26 35.500a8.500 8.500 0 0 1 12 0"/>
+  </g>
+  <rect x="28.250" y="39" width="7.500" height="7.500" fill="#2F7BFF"/>
+</svg>

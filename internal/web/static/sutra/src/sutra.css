@@ -1,0 +1,14 @@
+@import './tokens.css';
+
+@font-face { font-family: 'IBM Plex Sans'; src: url('../fonts/IBMPlexSans.ttf'); font-display: swap; }
+@font-face { font-family: 'IBM Plex Mono'; src: url('../fonts/IBMPlexMono-Regular.ttf'); font-display: swap; }
+
+body {
+  margin: 0;
+  background: var(--su-background);
+  color: var(--su-text);
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+}
+
+/* Square scrollbars. */
+* { scrollbar-color: var(--su-border-strong) transparent; }

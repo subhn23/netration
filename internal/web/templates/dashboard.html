@@ -1,0 +1,44 @@
+{{template "top" .}}{{with .Data}}
+{{range .Alerts}}<su-notification status="error" heading="Attention">{{.}}</su-notification>{{end}}
+{{if .HasLocal}}<div class="card-head"><div class="ranges" aria-label="Traffic shown">
+  <a href="/admin/?range={{.Range.Key}}"{{if eq .Scope "internet"}} aria-current="true"{{end}}>Internet</a>
+  <a href="/admin/?range={{.Range.Key}}&amp;scope=local"{{if eq .Scope "local"}} aria-current="true"{{end}}>Local network</a>
+</div></div>{{end}}
+
+<div class="grid">
+  <su-card class="stat"><div class="label">{{icon "device"}}Devices online</div><div class="value">{{.Devices}}</div><div class="subtle">{{.Online}} of {{.Users}} users</div></su-card>
+  <su-card class="stat"><div class="label">{{icon "today"}}Internet used today</div><div class="value">{{size .Today}}</div><div class="subtle">{{if .HasLocal}}local network: {{size .TodayLocal}}{{else}}all users{{end}}</div></su-card>
+  <su-card class="stat"><div class="label">{{icon "download"}}Downloaded, last {{.Range.Label}}</div><div class="value">{{size .Down}}</div></su-card>
+  <su-card class="stat"><div class="label">{{icon "upload"}}Uploaded, last {{.Range.Label}}</div><div class="value">{{size .Up}}</div></su-card>
+</div>
+
+<su-card>
+  <div class="card-head"><h2>{{icon "chart"}}{{if eq .Scope "local"}}Local network{{else}}Internet{{end}} data over time</h2>
+    <div class="ranges">{{range .Ranges}}<a href="/admin/?range={{.Key}}&amp;scope={{$.Data.Scope}}"{{if eq .Key $.Data.Range.Key}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div></div>
+  <div class="legend"><span><i class="down"></i>Download</span><span><i class="up"></i>Upload</span></div>
+  {{.Chart}}
+  <details><summary>Show as a table</summary><div class="scroll"><table>
+    <tr><th>From</th><th class="num">Download</th><th class="num">Upload</th></tr>
+    {{range .Columns}}<tr><td>{{.Label}}</td><td class="num">{{size .Down}}</td><td class="num">{{size .Up}}</td></tr>{{end}}
+  </table></div></details>
+</su-card>
+
+<div class="split">
+  <su-card><h2>{{icon "users"}}Top users, last {{.Range.Label}}</h2>{{template "bars" .Top}}</su-card>
+  <su-card><h2>{{icon "groups"}}By group, last {{.Range.Label}}</h2>{{template "bars" .Groups}}</su-card>
+  <su-card><h2>{{icon "alert"}}Quota needs attention</h2>
+    <div class="scroll"><table>
+      {{range .Watch}}<tr><td><a href="{{.Link}}">{{.User}}</a></td><td class="subtle">{{.Kind}}</td><td class="num">{{.Percent}}%</td><td><su-tag status="{{.Tone}}">{{.State}}</su-tag></td></tr>
+      {{else}}<tr><td class="subtle">Nobody has used 80% of their quota.</td></tr>{{end}}
+    </table></div></su-card>
+  <su-card><h2>{{icon "signin"}}Recent sign-ins</h2>
+    <div class="scroll"><table>
+      {{range .Recent}}<tr><td class="subtle">{{.Time.Format "15:04"}}</td><td>{{.User}}</td><td>{{.Message}}</td></tr>
+      {{else}}<tr><td class="subtle">Nothing in the last 24 hours.</td></tr>{{end}}
+    </table></div></su-card>
+</div>
+{{end}}{{template "bottom"}}
+
+{{define "bars"}}{{if .}}<div class="bars">{{range .}}<span>{{if .Link}}<a href="{{.Link}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</span>
+  <svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true"><rect width="{{.Width}}" height="12"/></svg>
+  <span class="value">{{size .Bytes}}</span>{{end}}</div>{{else}}<p class="subtle">No traffic yet.</p>{{end}}{{end}}

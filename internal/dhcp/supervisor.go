@@ -1,0 +1,198 @@
+package dhcp
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// Supervisor runs dnsmasq as a child process from a generated configuration,
+// restarting it if it stops.
+type Supervisor struct {
+	LAN string
+	Dir string    // holds the configuration and lease file; readable by dnsmasq
+	Log io.Writer // receives dnsmasq's log; standard error if nil
+
+	mu      sync.Mutex
+	cmd     *exec.Cmd
+	exited  chan struct{}
+	lastErr string
+}
+
+func (s *Supervisor) conf() string   { return filepath.Join(s.Dir, "dnsmasq.conf") }
+func (s *Supervisor) leases() string { return filepath.Join(s.Dir, "dnsmasq.leases") }
+
+// Gateway returns the server's address and prefix on the LAN.
+func (s *Supervisor) Gateway() (netip.Prefix, error) { return s.gateway() }
+
+func (s *Supervisor) gateway() (netip.Prefix, error) {
+	iface, err := net.InterfaceByName(s.LAN)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("interface %s: %w", s.LAN, err)
+	}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	for _, a := range addrs {
+		if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr().Is4() {
+			return p, nil
+		}
+	}
+	return netip.Prefix{}, fmt.Errorf("interface %s has no IPv4 address", s.LAN)
+}
+
+// Run keeps dnsmasq running while a configuration exists, until ctx ends.
+func (s *Supervisor) Run(ctx context.Context) {
+	for {
+		s.mu.Lock()
+		if _, err := os.Stat(s.conf()); err == nil && !s.running() {
+			if err := s.start(); err != nil {
+				slog.Error("dnsmasq", "err", err)
+			}
+		}
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			s.mu.Lock()
+			s.stop()
+			s.mu.Unlock()
+			return
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
+func (s *Supervisor) running() bool {
+	if s.cmd == nil {
+		return false
+	}
+	select {
+	case <-s.exited:
+		return false
+	default:
+		return true
+	}
+}
+
+// start launches dnsmasq and fails if it exits at once, for example because
+// another program holds the DNS port. The caller holds mu.
+func (s *Supervisor) start() error {
+	var output bytes.Buffer
+	cmd := exec.Command("dnsmasq", "--keep-in-foreground", "--log-facility=-", "--conf-file="+s.conf())
+	startup := &limited{buf: &output, left: 4096}
+	log := s.Log
+	if log == nil {
+		log = os.Stderr
+	}
+	cmd.Stdout, cmd.Stderr = os.Stdout, &tee{startup, log}
+	cmd.SysProcAttr = childAttr()
+	if err := cmd.Start(); err != nil {
+		s.lastErr = err.Error()
+		return err
+	}
+	exited := make(chan struct{})
+	go func() {
+		cmd.Wait()
+		close(exited)
+	}()
+	s.cmd, s.exited = cmd, exited
+	select {
+	case <-exited:
+		s.lastErr = strings.TrimSpace(output.String())
+		return fmt.Errorf("dnsmasq did not start: %s", s.lastErr)
+	case <-time.After(500 * time.Millisecond):
+		s.lastErr = ""
+		return nil
+	}
+}
+
+func (s *Supervisor) stop() {
+	if !s.running() {
+		return
+	}
+	s.cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-s.exited:
+	case <-time.After(3 * time.Second):
+		s.cmd.Process.Kill()
+		<-s.exited
+	}
+}
+
+// Apply validates and installs c. If dnsmasq will not run with it, the
+// previous configuration is restored.
+func (s *Supervisor) Apply(ctx context.Context, c Config) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !c.Enabled {
+		s.stop()
+		if err := os.Remove(s.conf()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	gateway, err := s.gateway()
+	if err != nil {
+		return err
+	}
+	text, err := Render(c, s.LAN, gateway, s.leases())
+	if err != nil {
+		return err
+	}
+	next := s.conf() + ".new"
+	if err := os.WriteFile(next, []byte(text), 0o644); err != nil {
+		return err
+	}
+	defer os.Remove(next)
+	if out, err := exec.CommandContext(ctx, "dnsmasq", "--test", "--conf-file="+next).CombinedOutput(); err != nil {
+		return fmt.Errorf("dnsmasq rejected the configuration: %s", bytes.TrimSpace(out))
+	}
+	previous, previousErr := os.ReadFile(s.conf())
+	if err := os.Rename(next, s.conf()); err != nil {
+		return err
+	}
+	s.stop()
+	if err := s.start(); err != nil {
+		if previousErr != nil {
+			return errors.Join(err, os.Remove(s.conf()))
+		}
+		return errors.Join(err, os.WriteFile(s.conf(), previous, 0o644), s.start())
+	}
+	return nil
+}
+
+// Status reports whether dnsmasq is running and what it has leased.
+func (s *Supervisor) Status(context.Context) (Status, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := Status{Running: s.running(), Error: s.lastErr}
+	if gateway, err := s.gateway(); err == nil {
+		st.Subnet = gateway.String()
+	}
+	if !st.Running {
+		return st, nil
+	}
+	f, err := os.Open(s.leases())
+	if errors.Is(err, fs.ErrNotExist) {
+		return st, nil
+	} else if err != nil {
+		return st, err
+	}
+	defer f.Close()
+	st.Leases, err = ParseLeases(f, time.Now())
+	return st, err
+}

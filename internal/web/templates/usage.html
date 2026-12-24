@@ -1,0 +1,15 @@
+{{define "usage"}}
+    <div class="controls">
+      <div class="ranges">{{range .Ranges}}<a href="{{$.Base}}?range={{.Key}}&amp;scope={{$.Scope}}#usage"{{if eq .Key $.Range.Key}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>
+      {{if .HasLocal}}<div class="ranges">
+        <a href="{{.Base}}?range={{.Range.Key}}&amp;scope=internet#usage"{{if eq .Scope "internet"}} aria-current="true"{{end}}>Internet</a>
+        <a href="{{.Base}}?range={{.Range.Key}}&amp;scope=local#usage"{{if eq .Scope "local"}} aria-current="true"{{end}}>Local</a></div>{{end}}
+    </div>
+    <p class="subtle">Last {{.Range.Label}}: {{size .Down}} downloaded, {{size .Up}} uploaded.</p>
+    <div class="legend"><span><i class="down"></i>Download</span><span><i class="up"></i>Upload</span></div>
+    <div class="on-wide">{{.Wide}}</div><div class="on-narrow">{{.Narrow}}</div>
+    <details><summary>Show as a table</summary><table>
+      <tr><th>From</th><th class="num">Download</th><th class="num">Upload</th></tr>
+      {{range .Columns}}<tr><td>{{.Label}}</td><td class="num">{{size .Down}}</td><td class="num">{{size .Up}}</td></tr>{{end}}
+    </table></details>
+{{end}}

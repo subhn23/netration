@@ -1,0 +1,20 @@
+{{template "top" .}}{{with .Data}}
+<su-card><h2>{{icon "admins"}}Administrators</h2>
+  <p class="subtle">Administrators are users who also see the Admin Console button. Give each person their own account, so that changes and log searches can be traced to them.</p>
+  <div class="scroll"><table>
+    <tr><th>Username</th><th>Group</th><th></th></tr>
+    {{range .Admins}}<tr><td><a href="/admin/users/{{.ID}}">{{.Username}}</a></td><td>{{.Group.Name}}</td><td><div class="row-actions">
+      {{if eq .ID $.Data.Me}}<su-tag status="info">You</su-tag>{{else}}<form method="post" action="/admin/admins/{{.ID}}/delete"><su-button type="submit" kind="ghost">Remove role{{btnicon "trash"}}</su-button></form>{{end}}
+    </div></td></tr>{{end}}
+  </table></div>
+</su-card>
+<su-card><h2>{{icon "plus"}}Add an administrator</h2>
+  <p class="subtle">If the username already exists, that user becomes an administrator and gets this password. To change your own password, use My account.</p>
+  <form method="post" action="/admin/admins" class="fields">
+    <su-text-field label="Username" name="username" required></su-text-field>
+    <su-text-field label="Password (12 or more)" name="password" type="password" required></su-text-field>
+    <nr-select label="Group, for a new user" name="group" options="{{$.Data.GroupOptions}}"></nr-select>
+    <su-button type="submit">Add admin{{btnicon "plus"}}</su-button>
+  </form>
+</su-card>
+{{end}}{{template "bottom"}}

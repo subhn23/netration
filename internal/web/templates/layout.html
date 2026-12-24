@@ -1,0 +1,48 @@
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{.Title}} · {{.Brand.Name}}</title>
+<script src="/static/theme.js"></script>
+<link rel="stylesheet" href="/static/sutra/src/sutra.css">
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/brand.css?v={{.Brand.Version}}">
+<link rel="icon" href="{{or .Brand.LogoURL "/static/icon.svg"}}">
+</head>{{end}}
+
+{{define "brand"}}<div class="brand"><img src="{{or .LogoURL "/static/icon.svg"}}" alt=""><span>{{.Name}}</span></div>{{end}}
+
+{{define "theme"}}<div class="theme" role="group" aria-label="Theme" hidden>
+  <button type="button" value="system" title="Same as this device">{{icon "auto"}}<span>Auto</span></button>
+  <button type="button" value="light">{{icon "sun"}}<span>Light</span></button>
+  <button type="button" value="dark">{{icon "moon"}}<span>Dark</span></button>
+</div>{{end}}
+
+{{define "top"}}{{template "head" .}}
+<script type="module" src="/static/app.js"></script>
+<body{{with .Data.Refresh}} data-refresh="{{.}}"{{end}}>
+<div class="shell">
+<aside>
+  {{template "brand" .Brand}}
+  <nav aria-label="Main">
+    <a href="/admin/"{{if eq .Title "Dashboard"}} aria-current="page"{{end}}>{{icon "dashboard"}}Dashboard</a>
+    <a href="/admin/users"{{if eq .Title "Users"}} aria-current="page"{{end}}>{{icon "users"}}Users</a>
+    <a href="/admin/groups"{{if eq .Title "Groups"}} aria-current="page"{{end}}>{{icon "groups"}}Groups</a>
+    <a href="/admin/network"{{if eq .Title "Network"}} aria-current="page"{{end}}>{{icon "network"}}Network</a>
+    <a href="/admin/logs"{{if eq .Title "Logs"}} aria-current="page"{{end}}>{{icon "logs"}}Logs</a>
+    <a href="/admin/admins"{{if eq .Title "Admins"}} aria-current="page"{{end}}>{{icon "admins"}}Admins</a>
+    <a href="/admin/branding"{{if eq .Title "Branding"}} aria-current="page"{{end}}>{{icon "branding"}}Branding</a>
+    <a class="my-account" href="/">{{icon "device"}}My account</a>
+  </nav>
+  <form class="account" method="post" action="/logout">{{template "theme"}}<span>Signed in as {{.Admin}}</span>
+    <su-button type="submit" kind="ghost">Sign out{{btnicon "signout"}}</su-button></form>
+</aside>
+<main>
+<su-page-header heading="{{.Title}}"></su-page-header>
+<div class="content">{{end}}
+
+{{define "bottom"}}</div></main></div>
+</body>
+</html>{{end}}

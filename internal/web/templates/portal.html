@@ -1,0 +1,92 @@
+{{template "head" .}}
+<body>
+<main class="login{{if .Account}} wide{{end}}">
+  <div class="topbar">
+    {{template "brand" .Brand}}
+    <div class="topbar-end">
+      {{template "theme"}}
+      {{if .Console}}<a class="button console" href="/admin/">{{icon "admins"}}Admin Console</a>{{end}}
+    </div>
+  </div>
+  {{with .Error}}<p class="error" role="alert">{{.}}</p>{{end}}
+  {{with .Done}}<p class="done" role="status">{{.}}</p>{{end}}
+  {{if .AskConsole}}
+  <div class="panel">
+    <h2>{{icon "admins"}}Admin Console</h2>
+    <form method="post" action="/console">
+      <p class="subtle">This browser has not signed in yet. Enter your password once to open it.</p>
+      <input type="hidden" name="username" value="{{.Status.User.Username}}" autocomplete="username">
+      <label class="field">Password <input name="password" type="password" autocomplete="current-password" required autofocus></label>
+      <button class="primary">Open Admin Console{{icon "signin"}}</button>
+    </form>
+  </div>
+  {{end}}
+
+  {{if not .Account}}
+  <div class="panel">
+    {{with .Brand.Welcome}}<p>{{.}}</p>{{end}}
+    <form method="post" action="/login">
+      <label class="field">Username <input name="username" autocomplete="username" autocapitalize="none" required></label>
+      <label class="field">Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <label class="tick"><input type="checkbox" name="remember" value="on" checked> Keep me signed in on this device</label>
+      <p class="subtle">Untick this on a shared or borrowed device.</p>
+      <button class="primary">Sign in{{icon "signin"}}</button>
+    </form>
+  </div>
+  {{else}}
+
+  <div class="panel">
+    <p class="who">{{if .Online}}<span class="chip good">Online</span>{{else}}<span class="chip">This device is offline</span>{{end}}
+      <strong>{{.Status.User.Username}}</strong></p>
+    {{if and .Online (not .InternetHere) .Status.Internet}}
+      <p class="warn">{{icon "alert"}}<span><strong>No internet on this device{{if .Status.HasLocal}}, only the local network{{end}}.</strong>
+        Your plan allows internet on {{.Status.User.Group.InternetDevices}} device{{if gt .Status.User.Group.InternetDevices 1}}s{{end}} at a time{{with .InternetOn}}, and it is in use on {{range $i, $n := .}}{{if $i}}, {{end}}{{$n}}{{end}}{{end}}.
+        To use it here, sign that device out under My devices.</span></p>
+    {{end}}
+    {{if .Status.Throttled}}<p class="error">{{icon "speed"}}Your internet quota is used up, so your speed is reduced.</p>{{end}}
+    {{if and .Status.HasLocal (not .Status.Internet)}}<p class="error">{{icon "alert"}}Your internet quota is used up. The local network still works.</p>{{end}}
+
+    <p class="big">{{gb .Status.Remaining}} {{if .Status.HasLocal}}internet {{end}}left</p>
+    <svg class="meter" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="4"/><rect class="used" width="{{.Meter .Status.Used .Status.Total}}" height="4"/></svg>
+    <p class="subtle">{{size .Status.Used}} used of {{gb .Status.Total}}. Starts again on {{.Status.Resets.Format "Monday 2 January"}}.</p>
+    {{if .Status.InternetLow}}<p class="warn">{{icon "alert"}}You have used more than 80% of your internet data.</p>{{end}}
+    {{if .Status.HasLocal}}
+      <p class="subtle">Local network: {{size .Status.LocalUsed}} used{{if .Status.User.Group.LocalQuotaBytes}} of {{size .Status.User.Group.LocalQuotaBytes}}{{else}}, no limit{{end}}.</p>
+      {{if .Status.LocalLow}}<p class="warn">{{icon "alert"}}You have used more than 80% of your local network data.</p>{{end}}
+    {{end}}
+
+    {{if .Remembered}}<p class="subtle">This device stays signed in until you sign out.</p>{{end}}
+    {{if not .Online}}
+    <form method="post" action="/connect">
+      <label class="tick"><input type="checkbox" name="remember" value="on" checked> Keep me signed in on this device</label>
+      <button class="primary">Connect this device{{icon "signin"}}</button>
+    </form>
+    {{end}}
+    <form method="post" action="/logout"><button class="action">{{icon "signout"}}Sign out</button></form>
+  </div>
+
+  <div class="panel" id="usage">
+    <h2>{{icon "chart"}}My {{if eq .Scope "local"}}local network{{else}}internet{{end}} use</h2>
+    {{template "usage" .}}
+  </div>
+
+  <div class="panel">
+    <h2>{{icon "device"}}My devices</h2>
+      <p class="subtle">Block any device you do not recognise, and then change your password.</p>
+      {{template "devicelist" .List}}
+      <details class="password"><summary>{{icon "key"}}Change my password</summary>
+        <form method="post" action="/devices/password">
+          <label class="field">Current password <input name="current_password" type="password" autocomplete="current-password" required></label>
+          <label class="field">New password (8 or more) <input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+          <label class="field">New password again <input name="repeat_password" type="password" autocomplete="new-password" minlength="8" required></label>
+          <button class="primary">Change password{{icon "key"}}</button>
+        </form>
+      </details>
+  </div>
+  {{end}}
+
+  {{with .Brand.Notice}}<p class="subtle">{{.}}</p>{{end}}
+  {{with .Brand.Support}}<p class="subtle">Help: {{.}}</p>{{end}}
+</main>
+</body>
+</html>
