@@ -60,3 +60,14 @@ document.querySelectorAll('.tick-all').forEach((all) => {
     all.closest('form').querySelectorAll('input[name=domain]').forEach((box) => { box.checked = all.checked; });
   });
 });
+
+// On a narrow screen each row is shown as a block, so every cell needs to carry
+// its column's name.
+document.querySelectorAll('.scroll > table').forEach((table) => {
+  const names = [...table.querySelectorAll('th')].map((th) => th.textContent.trim());
+  if (!names.length) return;
+  table.classList.add('stack-rows');
+  table.querySelectorAll('tr').forEach((row) => {
+    row.querySelectorAll(':scope > td').forEach((cell, i) => { if (names[i] && cell.colSpan === 1) cell.dataset.label = names[i]; });
+  });
+});

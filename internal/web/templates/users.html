@@ -4,7 +4,7 @@
     <tr><th>User</th><th>IP address</th><th>MAC address</th><th>Since</th><th></th></tr>
     {{range .Sessions}}
     <tr><td><a href="/admin/users/{{.UserID}}">{{.Username}}</a></td><td class="mono">{{.IP}}</td><td class="mono">{{.MAC}}</td><td>{{.Started.Format "02 Jan 15:04"}}</td>
-      <td>{{if $.Data.Write}}<div class="row-actions"><form method="post" action="/admin/sessions/{{.ID}}/disconnect"><su-button type="submit" kind="ghost">Disconnect{{btnicon "disconnect"}}</su-button></form><form method="post" action="/admin/users/{{.UserID}}/block"><su-button type="submit" kind="ghost">Block user{{btnicon "disable"}}</su-button></form></div>{{end}}</td></tr>
+      <td>{{if $.Data.Write}}<div class="row-actions"><form method="post" action="/admin/sessions/{{.ID}}/disconnect"><su-button type="submit" kind="ghost">Disconnect{{btnicon "disconnect"}}</su-button></form>{{if or $.Data.Full (not (index $.Data.IsAdmin .UserID))}}<form method="post" action="/admin/users/{{.UserID}}/block"><su-button type="submit" kind="ghost">Block user{{btnicon "disable"}}</su-button></form>{{end}}</div>{{end}}</td></tr>
     {{else}}<tr><td colspan="5" class="subtle">Nobody is online.</td></tr>{{end}}
   </table></div>
 </su-card>
@@ -18,6 +18,7 @@
     <nr-select label="Group" name="group" options="{{.GroupOptions}}" required></nr-select>
     <su-button type="submit">Add user{{btnicon "plus"}}</su-button>
   </form>
+  {{template "pwrules"}}
   {{else}}<p>Add a <a href="/admin/groups">group</a> first.</p>{{end}}
 </su-card>
 

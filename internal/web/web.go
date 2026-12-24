@@ -12,12 +12,15 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/mail"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"netration/internal/auth"
 	"netration/internal/backup"
@@ -26,6 +29,7 @@ import (
 	"netration/internal/logs"
 	"netration/internal/quota"
 	"netration/internal/session"
+	"netration/internal/sites"
 	"netration/internal/store"
 )
 
@@ -45,6 +49,8 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"size":    bytesText,
 	"gbvalue": gbValue,
 	"speed":   speedText,
+	"blocks":  func(list, kind string) bool { return slices.Contains(strings.Split(list, "\n"), kind) },
+	"lines":   func(s string) []string { return strings.Split(s, "\n") },
 	"clock":   func(m uint16) string { return fmt.Sprintf("%02d:%02d", m/60, m%60) },
 	"week":    func() []string { return []string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"} },
 	"icon":    func(name string) template.HTML { return icon(name, "") },
@@ -61,6 +67,11 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 }).ParseFS(files, "templates/*.html"))
 
 func render(w http.ResponseWriter, code int, name string, data any) {
+	if page, ok := data.(map[string]any); ok {
+		if message, ok := page["Error"].(string); ok {
+			page["Error"] = sentence(message)
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
@@ -73,6 +84,20 @@ func render(w http.ResponseWriter, code int, name string, data any) {
 func fail(w http.ResponseWriter, err error) {
 	slog.Error("request failed", "err", err)
 	http.Error(w, "Something went wrong. Try again.", http.StatusInternalServerError)
+}
+
+// sentence starts a message with a capital, as errors are written without one.
+func sentence(message string) string {
+	first, size := utf8.DecodeRuneInString(message)
+	if size == 0 {
+		return ""
+	}
+	return string(unicode.ToUpper(first)) + message[size:]
+}
+
+// reject answers a request that was not carried out.
+func reject(w http.ResponseWriter, err error, code int) {
+	http.Error(w, sentence(err.Error()), code)
 }
 
 // clip bounds text that a stranger chose before it is logged.
@@ -159,6 +184,7 @@ func (p *Portal) Handler() http.Handler {
 	mux.HandleFunc("POST /devices/block", p.deviceAction(true))
 	mux.HandleFunc("POST /devices/unblock", p.deviceAction(false))
 	mux.HandleFunc("POST /devices/signout", p.signOutDevice)
+	mux.HandleFunc("POST /devices/rename", p.renameDevice)
 	mux.HandleFunc("POST /devices/password", p.changePassword)
 	if p.Admin != nil {
 		mux.Handle("/admin/", p.resumeConsole(http.StripPrefix("/admin", p.Admin.console(p.Admin.pages(), "/?console=1"))))
@@ -322,6 +348,10 @@ func (a *Admin) usersPage(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	admins := map[int64]bool{}
+	for _, u := range users {
+		admins[u.ID] = u.IsAdmin
+	}
 	online := map[int64]int{}
 	for _, s := range sessions {
 		online[s.UserID]++
@@ -350,7 +380,7 @@ func (a *Admin) usersPage(w http.ResponseWriter, r *http.Request) {
 		choices = append(choices, [2]string{strconv.FormatInt(g.ID, 10), g.Name})
 	}
 	a.page(w, r, "users.html", "Users", map[string]any{
-		"Groups": groups, "GroupOptions": options(choices), "Users": rows, "Search": search, "Only": only, "Sessions": sessions, "HasLocal": len(local) > 0})
+		"Groups": groups, "GroupOptions": options(choices), "Users": rows, "Search": search, "Only": only, "Sessions": sessions, "IsAdmin": admins, "HasLocal": len(local) > 0})
 }
 
 func (a *Admin) groupsPage(w http.ResponseWriter, r *http.Request) {
@@ -373,7 +403,26 @@ func (a *Admin) groupsPage(w http.ResponseWriter, r *http.Request) {
 	for _, u := range users {
 		members[u.Group.ID]++
 	}
-	a.page(w, r, "groups.html", "Groups", map[string]any{"Groups": groups, "Members": members, "HasLocal": len(local) > 0})
+	text, err := a.Sessions.Store.Setting(r.Context(), sites.RulesSetting)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		fail(w, err)
+		return
+	}
+	custom, err := sites.ParseRules(text)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	kinds := sites.Blockable(custom)
+	// A kind still blocked stays listed, so that saving does not drop it.
+	for _, g := range groups {
+		for k := range strings.SplitSeq(g.Blocked, "\n") {
+			if k != "" && !slices.Contains(kinds, k) {
+				kinds = append(kinds, k)
+			}
+		}
+	}
+	a.page(w, r, "groups.html", "Groups", map[string]any{"Kinds": kinds, "Problem": a.Sessions.FilterProblem(), "Groups": groups, "Members": members, "HasLocal": len(local) > 0})
 }
 
 // options encodes value and label pairs for a Sutra select.
@@ -393,6 +442,10 @@ func (a *Admin) page(w http.ResponseWriter, r *http.Request, name, title string,
 	}
 	// Forms a role may not use are left out; permit enforces it.
 	full, write := who(r).role == store.RoleFull, who(r).role != store.RoleViewer
+	// Only a full administrator may change an administrator's account.
+	if protected, _ := data["Protected"].(bool); protected && !full {
+		write = false
+	}
 	data["Full"], data["Write"] = full, write
 	render(w, http.StatusOK, name, map[string]any{"Title": title, "Admin": who(r).name, "Data": data, "Full": full, "Write": write,
 		"Brand": loadBrand(r.Context(), a.Sessions.Store)})
@@ -451,6 +504,15 @@ func rules(r *http.Request) (store.Rules, error) {
 	if err := errors.Join(errDown, errUp, errSlow, errLocalDown, errLocalUp, errLocalQuota, errDevices); err != nil {
 		return out, err
 	}
+	var kinds []string
+	for _, k := range r.PostForm["block"] {
+		if k == "" || len(k) > 40 || strings.ContainsAny(k, "\r\n") {
+			return out, errors.New("choose kinds of website from the list")
+		}
+		kinds = append(kinds, k)
+	}
+	slices.Sort(kinds)
+	out.Blocked = strings.Join(slices.Compact(kinds), "\n")
 	var errHours error
 	if out.Hours, errHours = hours(r); errHours != nil {
 		return out, errHours
@@ -535,6 +597,9 @@ func (a *Admin) setRules(r *http.Request) error {
 		if period == "" {
 			period = g.Period
 		}
+		if err := roomForFilter(groups, group, x.Blocked); err != nil {
+			return err
+		}
 		if len(name) > 50 || !quota.ValidPeriod(period) {
 			return errors.New("enter a shorter name and choose a reset period")
 		}
@@ -547,6 +612,17 @@ func (a *Admin) setRules(r *http.Request) error {
 		return a.Sessions.Store.SetGroupRules(r.Context(), group, x)
 	}
 	return store.ErrNotFound
+}
+
+// roomForFilter checks that giving a group this block list would not need more
+// DNS servers than there can be.
+func roomForFilter(groups []store.Group, group int64, blocked string) error {
+	others := slices.DeleteFunc(slices.Clone(groups), func(g store.Group) bool { return g.ID == group })
+	others = append(others, store.Group{Rules: store.Rules{Blocked: blocked}})
+	if len(session.BlockedSets(others)) > firewall.MaxFilters {
+		return fmt.Errorf("at most %d different block lists: give some groups the same one", firewall.MaxFilters)
+	}
+	return nil
 }
 
 func (a *Admin) deleteGroup(r *http.Request) error {
@@ -580,6 +656,13 @@ func (a *Admin) addGroup(r *http.Request) error {
 		return errors.New("enter a name, a period and at least 1 device")
 	}
 	if g.Rules, err = rules(r); err != nil {
+		return err
+	}
+	groups, err := a.Sessions.Store.Groups(r.Context())
+	if err != nil {
+		return err
+	}
+	if err := roomForFilter(groups, 0, g.Blocked); err != nil {
 		return err
 	}
 	return a.Sessions.Store.AddGroup(r.Context(), g)
@@ -627,8 +710,22 @@ func (a *Admin) editUser(r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	email := strings.TrimSpace(r.PostFormValue("email"))
+	if email != "" {
+		parsed, err := mail.ParseAddress(email)
+		if err != nil || len(parsed.Address) > 254 {
+			return errors.New("enter a valid email address, or leave it empty")
+		}
+		email = parsed.Address
+	}
 	if err := a.Sessions.Store.UpdateUser(ctx, user, name, group); err != nil {
 		return err
+	}
+	// A form without the field leaves the address alone.
+	if _, sent := r.PostForm["email"]; sent {
+		if err := a.Sessions.Store.SetUserEmail(ctx, user, email); err != nil {
+			return err
+		}
 	}
 	if old.Username != name {
 		a.record(who(r).name, "renamed user "+old.Username+" to "+name, remoteIP(r))

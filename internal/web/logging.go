@@ -318,7 +318,7 @@ func (a *Admin) logsPage(w http.ResponseWriter, r *http.Request) {
 	entries, err := a.Logs.Shipper.Store.Search(r.Context(), f)
 	if err != nil {
 		if export {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			reject(w, err, http.StatusBadGateway)
 			return
 		}
 		problems = append(problems, err.Error())

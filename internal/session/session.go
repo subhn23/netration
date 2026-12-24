@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"netration/internal/auth"
@@ -44,6 +45,10 @@ type Manager struct {
 	Leases func(context.Context) ([]dhcp.Lease, error)
 	// Record stores a log entry without blocking. May be nil.
 	Record func(logs.Entry)
+	// DNSFilters sets the domains blocked by each filtering DNS server. May be nil.
+	DNSFilters func(ctx context.Context, lists [][]string) error
+
+	filterProblem atomic.Pointer[string]
 
 	mu sync.Mutex
 	// shaped is the limit last applied to each session. It starts empty, so
@@ -76,6 +81,7 @@ type Status struct {
 	Used, Total, Remaining uint64
 	Throttled              bool // out of quota, but allowed to continue slowly
 	Closed                 bool // outside the group's internet hours
+	Filter                 int  // the filtering DNS server used; 0 for none
 
 	Resets time.Time // when the quotas start afresh
 
@@ -113,7 +119,7 @@ func (s Status) limit() firewall.Limit {
 	g := s.User.Group
 	l := firewall.Limit{Class: uint32(s.User.ID),
 		DownKbps: slower(g.DownKbps, s.User.DownKbps), UpKbps: slower(g.UpKbps, s.User.UpKbps),
-		LocalDownKbps: g.LocalDownKbps, LocalUpKbps: g.LocalUpKbps}
+		LocalDownKbps: g.LocalDownKbps, LocalUpKbps: g.LocalUpKbps, Filter: s.Filter}
 	if s.Throttled {
 		l.DownKbps, l.UpKbps = slower(l.DownKbps, g.ThrottleKbps), slower(l.UpKbps, g.ThrottleKbps)
 	}
@@ -179,8 +185,12 @@ func (m *Manager) Status(ctx context.Context, u store.User) (Status, error) {
 	local := use.LocalUp + use.LocalDown
 	over := u.Group.LocalQuotaBytes > 0 && local >= u.Group.LocalQuotaBytes
 	throttle := u.Group.ExhaustAction == store.Throttle && u.Group.ThrottleKbps > 0
+	filter, err := m.filterOf(ctx, u.Group)
+	if err != nil {
+		return Status{}, err
+	}
 	return Status{
-		User: u, Used: used, Total: u.Group.QuotaBytes + use.Bonus, Remaining: left,
+		User: u, Filter: filter, Used: used, Total: u.Group.QuotaBytes + use.Bonus, Remaining: left,
 		Throttled: left == 0 && throttle,
 		Closed:    u.Group.Hours.Closed(m.now()),
 		Resets:    quota.NextReset(u.Group.Period, m.now()),
@@ -573,6 +583,8 @@ func (m *Manager) Tick(ctx context.Context) error {
 	if err := m.FW.SetLocal(ctx, networks); err != nil {
 		return err
 	}
+	// A failure here must not stop quotas being enforced; it is returned below.
+	filterErr := m.setFilters(ctx)
 	counters, err := m.FW.Counters(ctx)
 	if err != nil {
 		return err
@@ -703,6 +715,6 @@ func (m *Manager) Tick(ctx context.Context) error {
 			errs = append(errs, m.FW.Allow(ctx, cl, want))
 		}
 	}
-	errs = append(errs, m.signInDevices(ctx, signIn, leases))
+	errs = append(errs, m.signInDevices(ctx, signIn, leases), filterErr)
 	return errors.Join(errs...)
 }

@@ -84,7 +84,7 @@ func (a *Admin) makeVouchers(w http.ResponseWriter, r *http.Request) {
 	made, expires, err := a.newGuests(r)
 	if err != nil {
 		a.record(who(r).name, "failed: make vouchers: "+err.Error(), remoteIP(r))
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		reject(w, err, http.StatusBadRequest)
 		return
 	}
 	a.record(who(r).name, "made "+strconv.Itoa(len(made))+" guest vouchers, "+made[0].Username+" first", remoteIP(r))

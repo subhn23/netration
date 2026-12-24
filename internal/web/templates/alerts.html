@@ -1,5 +1,5 @@
 {{template "top" .}}{{with .Data}}
-<p class="subtle">Dashboard warnings are sent here when they first appear: the internet link, disk, firewall service, DHCP, logs, backups and watched websites. No user names are sent.</p>
+<p class="subtle">Dashboard warnings are sent here when they first appear: the internet link, disk, firewall service, DHCP, logs, backups and watched websites. No user names are sent. The same mail server warns users who have an email address about their own quota.</p>
 {{if .Sent}}<p role="status">Test alert sent.</p>{{end}}
 <su-card><h2>{{icon "alert"}}Where to send them</h2>
   <form method="post" action="/admin/alerts">

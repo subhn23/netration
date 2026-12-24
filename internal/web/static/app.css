@@ -238,3 +238,25 @@ su-card > form + .scroll, su-card > .fields + .scroll { margin-top: 16px; }
 /* Settings an admin may only read. */
 su-card[inert] form { opacity: .65; }
 su-card[inert] su-button { display: none; }
+
+@media (max-width: 640px) {
+  table.stack-rows, table.stack-rows tbody, table.stack-rows tr, table.stack-rows td { display: block; width: 100%; }
+  table.stack-rows tr:has(> th) { display: none; }
+  table.stack-rows tr { padding: 8px 0; border-bottom: 1px solid var(--su-border-strong); }
+  table.stack-rows td, table.stack-rows td.num { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; border: 0; padding: 4px 0; text-align: start; }
+  table.stack-rows td[data-label]::before { content: attr(data-label); font-family: 'IBM Plex Sans', sans-serif; font-size: .75rem; color: var(--su-text-subtle); }
+  table.stack-rows td:empty { display: none; }
+  table.stack-rows .row-actions { flex-wrap: wrap; justify-content: flex-start; }
+}
+@media (max-width: 760px) {
+  .account { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 4px 16px; margin-top: 0; }
+  .account .theme { margin: 0; }
+  .account .theme button { flex: none; padding: 0 8px; }
+  .account > span { display: none; }
+  .brand { padding: 12px 16px; }
+}
+.rename summary { display: flex; align-items: center; min-height: 40px; margin: 0; cursor: pointer; color: var(--su-accent-text); }
+.rename form { display: grid; gap: 8px; justify-items: start; margin: 0 0 8px; }
+.rename .field, .rename input { width: 100%; }
+.kinds { margin-bottom: 8px; }
+.kinds summary { margin: 0 0 8px; min-height: 32px; }

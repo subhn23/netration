@@ -386,6 +386,7 @@ func runWeb(ctx context.Context, args []string) error {
 		return err
 	}
 	sessions.Record, portal.Record = logging.Record, logging.Record
+	sessions.DNSFilters = client.SetFilters
 	admin := &web.Admin{Sessions: sessions, DHCP: client, PortalURL: portal.URL, Logs: logging,
 		Backup: &backup.Runner{Store: st, DB: *db}, DataDir: filepath.Dir(*db)}
 	// The password is only used to create the first account.

@@ -134,11 +134,27 @@ The Websites page shows which kinds of website signed-in users looked up, for ev
 - While lookups are recorded, the sign-in page tells users. Opening one user's list is logged.
 - Totals are kept as long as logs are, and are part of database backups.
 
+## Blocking kinds of website
+
+On **Groups**, tick the kinds of website a group may not look up. The domains are those NetRation already recognises for the Websites page, plus your own categories there.
+
+Each distinct block list (at most 8) gets its own DNS-only dnsmasq on port 5301 and up, and the firewall sends the DNS requests of that group's signed-in devices to it, whichever DNS server the device asked. DNS over TLS (port 853) is refused for them. A VPN, DNS over HTTPS, or an address typed in directly gets round the block, and only listed domains are blocked. A device may keep an earlier answer for a few minutes. If a blocking server cannot start, the sites are **not** blocked, and the Health page says why.
+
+## A short address
+
+While NetRation serves DNS, `http://netration.lan` opens the sign-in page from the client network. Type the `http://` in full, or some browsers search for it instead. Devices using their own DNS server cannot resolve it.
+
+## Warnings to users
+
+Give a user an email address on their page and they are warned at 80% and 95% of a quota, and when it runs out, once each per period. This uses the mail server on the Alerts page.
+
 ## Speed limit for one user
 
 Click a user and set **Internet speed limit**. It applies to internet traffic only, is shared by all of that user's devices, and takes effect within a few seconds. The group's limit still applies: the lower of the two wins, so this cannot make a user faster than their group.
 
 ## Devices
+
+A device can be given a name, by its owner or by an administrator.
 
 Click a user to see the devices that have used the account: name, operating system, type, MAC and IP address, and when they were seen. Admins can block or unblock any of them. Users get the same list on their own page after signing in, and can block their own devices; only an admin can lift an admin's block.
 

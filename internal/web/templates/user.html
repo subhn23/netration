@@ -6,12 +6,14 @@
   <p>Internet: {{size .Status.Used}} used, {{size .Status.Remaining}} left.{{if .Status.HasLocal}} Local network: {{size .Status.LocalUsed}} used.{{end}}</p>
 </su-card>
 {{if .Full}}<p><a href="/admin/sites?user={{.Status.User.ID}}">Websites this user has looked up →</a></p>{{end}}
+{{if and .Protected (not .Full)}}<p class="subtle">This is an administrator. Only a full administrator can change the account.</p>{{end}}
 {{if .Write}}
 <su-card><h2>{{icon "users"}}Edit user</h2>
-  <p class="subtle">A new group's limits apply within a few seconds. If its quotas reset on a different cycle, the usage counted against them may start again.</p>
+  <p class="subtle">A new group's limits apply within a few seconds. If its quotas reset on a different cycle, the usage counted against them may start again. With an email address, the user is warned at 80%, 95% and when a quota runs out; this needs a mail server on the Alerts page.</p>
   <form method="post" action="/admin/users/{{.Status.User.ID}}/edit" class="fields">
     <su-text-field label="Username" name="username" value="{{.Status.User.Username}}" required></su-text-field>
     <nr-select label="Group" name="group" value="{{.Status.User.Group.ID}}" options="{{.GroupOptions}}" required></nr-select>
+    <su-text-field label="Email, for usage warnings" name="email" type="email" value="{{.Status.User.Email}}"></su-text-field>
     <su-button type="submit" kind="tertiary">Save{{btnicon "save"}}</su-button>
   </form>
 </su-card>
@@ -24,6 +26,7 @@
     <su-button type="submit" kind="tertiary">Save{{btnicon "save"}}</su-button>
   </form>
 </su-card>
+{{end}}
 <su-card><div id="usage"><h2>{{icon "chart"}}{{if eq .Usage.Scope "local"}}Local network{{else}}Internet{{end}} use</h2>
   {{template "usage" .Usage}}
 </div></su-card>
@@ -38,12 +41,14 @@
   <p class="subtle">Operating system and type are what the device's browser reported at sign-in. Phones can use a different private MAC address on each network.</p>
   {{template "devicelist" .List}}
 </su-card>
+{{if .Write}}
 <su-card><h2>{{icon "key"}}Reset password</h2>
   <p class="subtle">All of this user's devices are signed out and forgotten. Tell them the new password; they can change it under My account.</p>
   <form method="post" action="/admin/users/{{.Status.User.ID}}/password" class="fields">
     <su-text-field label="New password (8 or more)" name="password" type="password" required></su-text-field>
     <su-button type="submit" kind="tertiary">Reset password{{btnicon "key"}}</su-button>
   </form>
+  {{template "pwrules"}}
 </su-card>
 {{end}}
 {{if and .Full (not .Self)}}

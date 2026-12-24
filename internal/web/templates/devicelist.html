@@ -18,6 +18,12 @@
     <dt>{{icon "today"}}First seen</dt><dd>{{.FirstSeen.Format "02 Jan 2006 15:04"}}</dd>
     <dt>{{icon "clock"}}Last seen</dt><dd>{{if .Online}}Now{{else}}{{.LastSeen.Format "02 Jan 2006 15:04"}}{{end}}</dd>
   </dl>
+  {{if not $list.ReadOnly}}
+  <details class="rename"><summary>Rename…</summary>
+    <form method="post" action="{{$list.Action}}/rename"><input type="hidden" name="mac" value="{{.MAC}}">
+      <label class="field">Name <input name="name" value="{{.Nickname}}" maxlength="40" autocomplete="off" placeholder="{{.Name}}"></label>
+      <button class="action">{{icon "check"}}Save name</button></form>
+  </details>
   {{if not .BlockedBy}}
   {{if or .Online .Remembered}}
   <form method="post" action="{{$list.Action}}/signout"><input type="hidden" name="mac" value="{{.MAC}}">
@@ -33,6 +39,7 @@
   {{else}}
   <form method="post" action="{{$list.Action}}/unblock"><input type="hidden" name="mac" value="{{.MAC}}">
     <button class="action">{{icon "check"}}Unblock</button></form>
+  {{end}}
   {{end}}
 </div>
 {{else}}<p class="subtle">No device has used this account yet.</p>{{end}}

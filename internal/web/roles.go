@@ -17,7 +17,7 @@ var (
 	// Read by helpdesk and viewers: nothing showing browsing, logs or secrets.
 	sharedPages = regexp.MustCompile(`^/(|users|users/\d+|groups|live|reports|health)$`)
 	// The everyday work of looking after users.
-	helpdeskActions = regexp.MustCompile(`^/(users|users/import|users/\d+/(topup|block|unblock|password|edit|speed|devices/(block|unblock|signout))|sessions/\d+/disconnect)$`)
+	helpdeskActions = regexp.MustCompile(`^/(users|users/import|users/\d+/(topup|block|unblock|password|edit|speed|devices/(block|unblock|signout|rename))|sessions/\d+/disconnect)$`)
 	helpdeskPages   = regexp.MustCompile(`^/vouchers$`)
 	helpdeskVoucher = regexp.MustCompile(`^/vouchers(/clear)?$`)
 	onUser          = regexp.MustCompile(`^/users/(\d+)/`)

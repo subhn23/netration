@@ -47,6 +47,8 @@
     {{if .Status.Closed}}<p class="warn">{{icon "clock"}}<span>The internet is not available to your group at this hour.{{if .Status.HasLocal}} The local network still works.{{end}}</span></p>
     {{else if and .Status.HasLocal (not .Status.Internet)}}<p class="error">{{icon "alert"}}Your internet quota is used up. The local network still works.</p>{{end}}
 
+    {{if .Status.Filter}}<p class="subtle">Some kinds of website are blocked for your group:{{range $i, $k := lines .Status.User.Group.Blocked}}{{if $i}},{{end}} {{$k}}{{end}}.</p>{{end}}
+
     <p class="big">{{gb .Status.Remaining}} {{if .Status.HasLocal}}internet {{end}}left</p>
     <svg class="meter" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="4"/><rect class="used" width="{{.Meter .Status.Used .Status.Total}}" height="4"/></svg>
     <p class="subtle">{{size .Status.Used}} used of {{gb .Status.Total}}. Starts again on {{.Status.Resets.Format "Monday 2 January"}}.</p>
@@ -76,6 +78,7 @@
       <p class="subtle">Block any device you do not recognise, and then change your password.</p>
       {{template "devicelist" .List}}
       <details class="password"><summary>{{icon "key"}}Change my password</summary>
+        {{template "pwrules"}}
         <form method="post" action="/devices/password">
           <label class="field">Current password <input name="current_password" type="password" autocomplete="current-password" required></label>
           <label class="field">New password (8 or more) <input name="password" type="password" autocomplete="new-password" minlength="8" required></label>

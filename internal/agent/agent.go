@@ -21,6 +21,7 @@ import (
 type DHCP interface {
 	Apply(ctx context.Context, c dhcp.Config) error
 	Status(ctx context.Context) (dhcp.Status, error)
+	Filter(ctx context.Context, lists [][]string) error
 }
 
 // Handler serves the fixed set of commands the web process may run.
@@ -82,6 +83,18 @@ func Handler(fw firewall.Firewall, server DHCP, buffer *events.Buffer) http.Hand
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("PUT /filters", func(w http.ResponseWriter, r *http.Request) {
+		var lists [][]string
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&lists); err != nil || len(lists) > firewall.MaxFilters {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if err := server.Filter(r.Context(), lists); err != nil {
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("GET /dhcp", func(w http.ResponseWriter, r *http.Request) {
 		st, err := server.Status(r.Context())
 		if err != nil {
@@ -98,7 +111,7 @@ func Handler(fw firewall.Firewall, server DHCP, buffer *events.Buffer) http.Hand
 			return
 		}
 		c, err := firewall.Normalize(req.Client)
-		if err != nil || req.Limit.Class < 1 || req.Limit.Class > firewall.MaxClass {
+		if err != nil || req.Limit.Class < 1 || req.Limit.Class > firewall.MaxClass || req.Limit.Filter < 0 || req.Limit.Filter > firewall.MaxFilters {
 			http.Error(w, "bad client or class", http.StatusBadRequest)
 			return
 		}
@@ -187,6 +200,11 @@ func (c *Client) Revoke(ctx context.Context, x firewall.Client) error {
 
 func (c *Client) Shape(ctx context.Context, x firewall.Client, l firewall.Limit) error {
 	return c.call(ctx, "POST", "/shape", shapeRequest{x, l}, nil)
+}
+
+// SetFilters sets the blocked domains of each filtering DNS server.
+func (c *Client) SetFilters(ctx context.Context, lists [][]string) error {
+	return c.call(ctx, "PUT", "/filters", lists, nil)
 }
 
 // Events collects what has happened since the last call.

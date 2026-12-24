@@ -72,7 +72,7 @@ func (a *Admin) confirm(r *http.Request) error {
 // refuse reports and logs a failed change.
 func (a *Admin) refuse(w http.ResponseWriter, r *http.Request, what string, err error) {
 	a.record(who(r).name, "failed: "+what+": "+err.Error(), remoteIP(r))
-	http.Error(w, err.Error(), http.StatusBadRequest)
+	reject(w, err, http.StatusBadRequest)
 }
 
 func (a *Admin) done(w http.ResponseWriter, r *http.Request, what string) {

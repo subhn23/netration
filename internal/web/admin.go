@@ -194,7 +194,7 @@ func (a *Admin) console(pages http.Handler, signIn string) http.Handler {
 		if s, ok := a.session(r); ok {
 			if err := a.permit(r, s.role); err != nil {
 				a.record(s.name, "refused: "+r.Method+" "+clip(r.URL.Path), remoteIP(r))
-				http.Error(w, err.Error(), http.StatusForbidden)
+				reject(w, err, http.StatusForbidden)
 				return
 			}
 			pages.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, s)))
@@ -268,7 +268,7 @@ func (a *Admin) limitedAction(next string, limit int64, do func(*http.Request) e
 		detail := describe(r)
 		if err != nil {
 			a.record(who(r).name, "failed: "+detail+": "+err.Error(), remoteIP(r))
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			reject(w, err, http.StatusBadRequest)
 			return
 		}
 		a.record(who(r).name, detail, remoteIP(r))
@@ -369,6 +369,7 @@ func (a *Admin) pages() http.Handler {
 	private.HandleFunc("POST /users/{id}/devices/block", a.action("/users/{id}", a.deviceAction(true)))
 	private.HandleFunc("POST /users/{id}/devices/unblock", a.action("/users/{id}", a.deviceAction(false)))
 	private.HandleFunc("POST /users/{id}/devices/signout", a.action("/users/{id}", a.signOutDevice))
+	private.HandleFunc("POST /users/{id}/devices/rename", a.action("/users/{id}", a.renameDevice))
 	private.HandleFunc("POST /users/{id}/password", a.action("/users/{id}", a.resetPassword))
 	private.HandleFunc("POST /users/{id}/speed", a.action("/users/{id}", a.setSpeed))
 	private.HandleFunc("POST /users/{id}/edit", a.action("/users/{id}", a.editUser))

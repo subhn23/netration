@@ -17,7 +17,7 @@ import (
 	"netration/internal/store"
 )
 
-const siteRulesSetting = "site_categories"
+const siteRulesSetting = sites.RulesSetting
 
 var siteRanges = []struct {
 	Key, Label string
@@ -201,7 +201,7 @@ func (a *Admin) groupSites(w http.ResponseWriter, r *http.Request) {
 	err := a.addRules(r)
 	if err != nil {
 		a.record(who(r).name, "failed: group websites: "+err.Error(), remoteIP(r))
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		reject(w, err, http.StatusBadRequest)
 		return
 	}
 	a.record(who(r).name, describe(r), remoteIP(r))

@@ -13,6 +13,7 @@
     <su-checkbox name="log_queries"{{if .Config.LogQueries}} checked{{end}}>Log DNS lookups (records which sites devices visit)</su-checkbox>
     <su-button type="submit">Save and restart{{btnicon "save"}}</su-button>
   </form>
+  <p class="subtle">While NetRation serves DNS, devices on the network can open the sign-in page at <span class="mono">http://netration.lan</span>.</p>
 </su-card>
 
 <su-card><h2>{{icon "groups"}}Local networks</h2>

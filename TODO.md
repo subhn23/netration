@@ -22,7 +22,7 @@
 
 - [x] Add users in bulk from a CSV file
 - [x] Search and filter the user list
-- [ ] Block websites by category (see docs/ROADMAP.md)
+- [x] Block websites by category
 - [x] Edit a user: rename, change group, delete
 - [x] Speed limit for one user
 - [x] Back up and restore the database
@@ -32,18 +32,19 @@
 
 ## Later
 
-- [ ] Let users rename devices; friendlier device names
-- [ ] Tell users before they are cut off (today they only see it on the status page)
-- [ ] A memorable address for the sign-in page
-- [ ] Restyle messages so they start with capitals everywhere
+- [x] Let users rename devices; friendlier device names
+- [x] Email users before they are cut off
+- [x] A memorable address for the sign-in page (http://netration.lan)
+- [x] Restyle messages so they start with capitals everywhere
 
 ## Before real use
 
 - [ ] Try one Android phone and one iPhone through the EAP500 (pop-up sign-in window, cookies)
 - [ ] Public HTTPS certificate for the sign-in page
 - [ ] Put local servers behind a different network so their traffic can be counted
+- [x] Try website blocking and http://netration.lan on Linux (`test/e2e.sh`, in a VM)
 - [ ] Rerun `test/install.sh` (not run since the screens were redesigned)
 - [ ] Test on the real hardware (ER7206, TL-SG1024DE, EAP500), on x86 and under load
 - [ ] Check how fast logs fill the disk
-- [ ] Put the project under git
+- [x] Put the project under git
 - [ ] Check the NetRation name against trademark registers

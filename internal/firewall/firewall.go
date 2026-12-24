@@ -38,7 +38,17 @@ type Limit struct {
 	UpKbps        uint32 `json:"up_kbps"`
 	LocalDownKbps uint32 `json:"local_down_kbps"`
 	LocalUpKbps   uint32 `json:"local_up_kbps"`
+	// Filter sends the client's DNS lookups to a filtering server, numbered
+	// from 1. 0 is the ordinary one.
+	Filter int `json:"filter"`
 }
+
+// Each distinct set of blocked website kinds has its own DNS server, on port
+// FilterPort plus its number.
+const (
+	MaxFilters = 8
+	FilterPort = 5300
+)
 
 // MaxClass is the largest user class. tc class numbers have 16 bits, and the
 // top one marks a user's separate local network class.
@@ -126,10 +136,21 @@ func Ruleset(c Config) (string, error) {
 		syslogLAN = fmt.Sprintf("iifname %q udp dport %d accept", c.LAN, c.SyslogPort)
 		syslogWAN = fmt.Sprintf("iifname %q udp dport %d accept", c.WAN, c.SyslogPort)
 	}
+	var filterSets, filterDNS, filterTLS string
+	for n := 1; n <= MaxFilters; n++ {
+		filterSets += fmt.Sprintf("\tset filter%d { type ipv4_addr; }\n", n)
+		// Every DNS request goes there, whichever server the device asked.
+		for _, proto := range []string{"udp", "tcp"} {
+			filterDNS += fmt.Sprintf("\t\tiifname %q ip saddr @filter%d %s dport 53 redirect to :%d\n", c.LAN, n, proto, FilterPort+n)
+		}
+		// Encrypted DNS over TLS would go round it.
+		filterTLS += fmt.Sprintf("\t\tiifname %q ip saddr @filter%d meta l4proto { tcp, udp } th dport 853 reject\n", c.LAN, n)
+	}
+	filterPorts := fmt.Sprintf("%d-%d", FilterPort+1, FilterPort+MaxFilters)
 	return fmt.Sprintf(`table inet netration
 delete table inet netration
 table inet netration {
-	set auth_up   { type ether_addr . ipv4_addr; flags dynamic; counter; }
+%[7]s	set auth_up   { type ether_addr . ipv4_addr; flags dynamic; counter; }
 	set auth_down { type ipv4_addr; flags dynamic; counter; }
 	map mark_up   { type ether_addr . ipv4_addr : mark; }
 	map mark_down { type ipv4_addr : mark; }
@@ -141,12 +162,14 @@ table inet netration {
 
 	chain prerouting {
 		type nat hook prerouting priority dstnat;
-		iifname "%[1]s" ip daddr @local_nets ether saddr . ip saddr @local_up accept
+%[8]s		iifname "%[1]s" ip daddr @local_nets ether saddr . ip saddr @local_up accept
 		iifname "%[1]s" ether saddr . ip saddr != @auth_up tcp dport 80 redirect to :%[3]d
+		iifname "%[1]s" fib daddr type local tcp dport 80 redirect to :%[3]d
 	}
 	chain input {
 		type filter hook input priority filter; policy accept;
 		iifname "%[1]s" udp dport { 53, 67 } accept
+		iifname "%[1]s" meta l4proto { tcp, udp } th dport %[10]s accept
 		%[5]s
 		%[6]s
 		iifname "%[1]s" tcp dport { %[4]s } accept
@@ -157,7 +180,7 @@ table inet netration {
 	}
 	chain forward {
 		type filter hook forward priority filter; policy drop;
-		iifname "%[1]s" oifname "%[2]s" ip daddr != @local_nets meta mark set ether saddr . ip saddr map @mark_up
+%[9]s		iifname "%[1]s" oifname "%[2]s" ip daddr != @local_nets meta mark set ether saddr . ip saddr map @mark_up
 		iifname "%[2]s" oifname "%[1]s" ip saddr != @local_nets meta mark set ip daddr map @mark_down
 		iifname "%[1]s" oifname "%[2]s" ip daddr @local_nets meta mark set ether saddr . ip saddr map @local_mark_up
 		iifname "%[2]s" oifname "%[1]s" ip saddr @local_nets meta mark set ip daddr map @local_mark_down
@@ -172,7 +195,8 @@ table inet netration {
 		oifname "%[2]s" masquerade
 	}
 }
-`, c.LAN, c.WAN, c.PortalPort, strings.Join(ports, ", "), syslogLAN, syslogWAN), nil
+`, c.LAN, c.WAN, c.PortalPort, strings.Join(ports, ", "), syslogLAN, syslogWAN,
+		filterSets, filterDNS, filterTLS, filterPorts), nil
 }
 
 // NFT implements Firewall with the nft and tc commands. It needs CAP_NET_ADMIN.
@@ -249,6 +273,13 @@ func (n NFT) Shape(ctx context.Context, c Client, l Limit) error {
 			script += fmt.Sprintf("add element inet netration %s { %s : %d }\n", d.set, d.key, d.class)
 		}
 	}
+	if l.Filter < 0 || l.Filter > MaxFilters {
+		return fmt.Errorf("invalid filter %d", l.Filter)
+	}
+	script += unfilter(c.IP)
+	if l.Filter > 0 {
+		script += add(fmt.Sprintf("filter%d", l.Filter), c.IP)
+	}
 	// The class must exist before packets are marked for it.
 	if tc != "" {
 		if _, err := command(ctx, "tc", tc, "-batch", "-"); err != nil {
@@ -257,6 +288,15 @@ func (n NFT) Shape(ctx context.Context, c Client, l Limit) error {
 	}
 	_, err = run(ctx, script, "-f", "-")
 	return err
+}
+
+// unfilter takes an address out of every filtered set.
+func unfilter(ip string) string {
+	var script string
+	for n := 1; n <= MaxFilters; n++ {
+		script += fmt.Sprintf("destroy element inet netration filter%d { %s }\n", n, ip)
+	}
+	return script
 }
 
 // drop removes elements. Adding first makes the delete succeed when they are
@@ -292,7 +332,7 @@ func (NFT) Revoke(ctx context.Context, c Client) error {
 		return err
 	}
 	up := c.MAC + " . " + c.IP
-	script := drop("auth_up", up) + drop("auth_down", c.IP) + drop("local_up", up) + drop("local_down", c.IP)
+	script := drop("auth_up", up) + drop("auth_down", c.IP) + drop("local_up", up) + drop("local_down", c.IP) + unfilter(c.IP)
 	for set, key := range map[string]string{"mark_up": up, "mark_down": c.IP, "local_mark_up": up, "local_mark_down": c.IP} {
 		script += fmt.Sprintf("destroy element inet netration %s { %s }\n", set, key)
 	}

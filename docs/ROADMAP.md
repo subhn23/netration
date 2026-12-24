@@ -17,7 +17,7 @@ Proposed features, as of 2026-12-24. Effort is a rough estimate.
 
 | Feature | What it gives | Effort | Status |
 |---|---|---|---|
-| Block by category | Stops lookups for a kind of website, per group. Encrypted DNS or a VPN can get around it | Large | Not started |
+| Block by category | Stops lookups for a kind of website, per group. Encrypted DNS or a VPN can get around it | Large | Built, not yet tried on a real gateway |
 | Time schedules | Internet hours per group | Medium | Built, not yet tried on a real gateway |
 | Read-only and limited admins | Day-to-day work without seeing browsing history | Medium | Built, not yet tried on a real gateway |
 | Guest vouchers | Temporary accounts that expire by themselves | Medium | Built, not yet tried on a real gateway |

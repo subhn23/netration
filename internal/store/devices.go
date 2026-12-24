@@ -39,6 +39,7 @@ type UserDevice struct {
 	LastSeen   time.Time
 	BlockedBy  string // empty, ByUser or ByAdmin
 	Remembered bool   // signs in by itself
+	Nickname   string // chosen by the owner or an administrator
 }
 
 // SeenDevice records that a device was online. An empty hostname keeps the old one.
@@ -64,7 +65,7 @@ func (s *Store) SetDeviceAgent(ctx context.Context, userID int64, mac, agent str
 
 // UserDevices lists a user's devices, most recently seen first.
 func (s *Store) UserDevices(ctx context.Context, userID int64) ([]UserDevice, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT user_id, mac, hostname, user_agent, first_seen, last_seen, blocked_by, remembered
+	rows, err := s.db.QueryContext(ctx, `SELECT user_id, mac, hostname, user_agent, first_seen, last_seen, blocked_by, remembered, nickname
 		FROM user_devices WHERE user_id=? ORDER BY last_seen DESC, mac`, userID)
 	if err != nil {
 		return nil, err
@@ -74,13 +75,25 @@ func (s *Store) UserDevices(ctx context.Context, userID int64) ([]UserDevice, er
 	for rows.Next() {
 		var d UserDevice
 		var first, last int64
-		if err := rows.Scan(&d.UserID, &d.MAC, &d.Hostname, &d.UserAgent, &first, &last, &d.BlockedBy, &d.Remembered); err != nil {
+		if err := rows.Scan(&d.UserID, &d.MAC, &d.Hostname, &d.UserAgent, &first, &last, &d.BlockedBy, &d.Remembered, &d.Nickname); err != nil {
 			return nil, err
 		}
 		d.FirstSeen, d.LastSeen = time.Unix(first, 0), time.Unix(last, 0)
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+// SetNickname names a known device. An empty name goes back to the automatic one.
+func (s *Store) SetNickname(ctx context.Context, userID int64, mac, name string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE user_devices SET nickname=? WHERE user_id=? AND mac=?`, name, userID, mac)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return errors.Join(ErrNotFound, err)
+	}
+	return nil
 }
 
 // BlockedBy returns who blocked a user's device, or an empty string.

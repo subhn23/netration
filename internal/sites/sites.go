@@ -96,6 +96,41 @@ func Categories() []string {
 	return out
 }
 
+// RulesSetting holds the administrator's own categories.
+const RulesSetting = "site_categories"
+
+// Blockable lists the kinds of website that have domains to block.
+func Blockable(custom map[string]string) []string {
+	var out []string
+	for c := range builtin {
+		out = append(out, c)
+	}
+	for _, c := range custom {
+		if c != Other && !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// DomainsIn lists the known domains of these kinds. The custom rules come first.
+func DomainsIn(categories []string, custom map[string]string) []string {
+	var out []string
+	for domain, c := range known {
+		if _, moved := custom[domain]; !moved && slices.Contains(categories, c) {
+			out = append(out, domain)
+		}
+	}
+	for domain, c := range custom {
+		if slices.Contains(categories, c) {
+			out = append(out, domain)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 const maxRules = 5000
 
 // ParseRules reads custom categories, one "domain category name" per line.

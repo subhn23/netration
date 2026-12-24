@@ -34,9 +34,13 @@ cleanup() {
         ip netns del "$ns" 2>/dev/null || true
     done
     [ $status -ne 0 ] && tail -n 30 "$WORK"/*.log >&2
-    rm -rf "$WORK"
+    rm -rf "$WORK" /etc/netns/nr-gw
 }
 trap cleanup EXIT
+# The gateway forwards DNS to a stand-in on the internet side.
+[ -e /etc/netns/nr-gw ] && { echo "/etc/netns/nr-gw already exists" >&2; exit 1; }
+mkdir -p /etc/netns/nr-gw
+echo 'nameserver 192.0.2.2' >/etc/netns/nr-gw/resolv.conf
 
 client() { ip netns exec nr-client "$@"; }
 gw() { ip netns exec nr-gw "$@"; }
@@ -343,5 +347,78 @@ pass "DHCP and syslog from listed devices are logged"
 sleep 3 # new entries take a moment to become searchable
 has "$(export_logs type=admin)" 'exported logs' || die "log searches are not recorded"
 pass "admin actions and searches are recorded"
+
+# Blocking kinds of website, and the short address.
+ip netns exec nr-inet dnsmasq --keep-in-foreground --conf-file=/dev/null --pid-file= --no-resolv --no-hosts \
+    --bind-interfaces --listen-address=192.0.2.2 --address=/#/203.0.113.7 >"$WORK/upstream.log" 2>&1 &
+PIDS+=($!)
+ip netns exec nr-inet python3 -I -m http.server 853 --directory "$WORK/site" >"$WORK/dot.log" 2>&1 &
+PIDS+=($!)
+
+# lookup SERVER NAME [tcp] prints the response code and the last IPv4 address.
+cat >"$WORK/lookup.py" <<'PY'
+import socket, struct, sys
+
+server, name, tcp = sys.argv[1], sys.argv[2], len(sys.argv) > 3
+q = struct.pack(">6H", 7, 256, 1, 0, 0, 0)
+q += b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\0" + struct.pack(">2H", 1, 1)
+try:
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM)
+    s.settimeout(3)
+    s.connect((server, 53))
+    s.send(struct.pack(">H", len(q)) + q if tcp else q)
+    r = s.recv(512)[2 if tcp else 0:]
+except OSError:
+    print("unanswered")
+    sys.exit()
+answers = struct.unpack(">H", r[6:8])[0]
+print(r[3] & 15, socket.inet_ntoa(r[-4:]) if answers else "-")
+PY
+lookup() { client python3 -I "$WORK/lookup.py" "$@"; }
+expect() { got=$(lookup "${@:3}"); [ "$got" = "$1" ] || die "$2: got '$got', wanted '$1'"; }
+refused='3 -' answered='0 203.0.113.7'
+
+admin -o /dev/null -d name=filtered -d quota_gb=1 -d period=daily -d devices=1 -d block=Gambling http://127.0.0.1:9090/admin/groups
+filtered=$(sql "SELECT id FROM groups WHERE name = 'filtered'")
+admin -o /dev/null -d username=gina -d password=e2e-user-password -d group="$filtered" http://127.0.0.1:9090/admin/users
+client curl -fsS -o /dev/null -X POST http://10.20.0.1:8443/logout
+sleep 2
+expect "$answered" "a signed-out device is filtered" 10.20.0.1 bet365.com
+client curl -fsS -o /dev/null -d username=gina -d password=e2e-user-password http://10.20.0.1:8443/login
+sleep 3
+expect "$refused" "blocked domain" 10.20.0.1 bet365.com
+expect "$refused" "name under a blocked domain" 10.20.0.1 www.bet365.com
+expect "$refused" "blocked domain over TCP" 10.20.0.1 bet365.com tcp
+expect "$refused" "blocked domain asked of another server" 192.0.2.2 bet365.com
+expect "$answered" "a domain that is not blocked" 10.20.0.1 wikipedia.org
+got=$(printer python3 -I "$WORK/lookup.py" 10.20.0.1 bet365.com)
+[ "$got" = "$answered" ] || die "a device outside the group is filtered: $got"
+pass "a blocked kind cannot be looked up, on any server, by its group only"
+client curl -s --max-time 3 -o /dev/null http://192.0.2.2:853/ && die "DNS over TLS was let through"
+online || die "a filtered device has no internet"
+pass "DNS over TLS is refused to a filtered device"
+page=$(client curl -fsS http://10.20.0.1:8443/)
+grep -q 'blocked for your group' <<<"$page" || die "the portal does not say what is blocked"
+sleep 4
+has "$(export_logs type=dns)" ',dns,gina,.*bet365.com' || die "a blocked lookup was not recorded"
+pass "blocked lookups are recorded against the user"
+
+stop_agent
+start_agent
+sleep 6
+expect "$refused" "blocking after an agent restart" 10.20.0.1 bet365.com
+pass "blocking survives an agent restart"
+
+admin -o /dev/null -d action=block "http://127.0.0.1:9090/admin/groups/$filtered"
+sleep 3
+expect "$answered" "unblocked domain" 10.20.0.1 bet365.com
+pass "removing the block takes effect while signed in"
+# Shows that the refusal above was the filter's doing.
+client curl -fsS --max-time 3 -o /dev/null http://192.0.2.2:853/ || die "port 853 is closed even without a block"
+
+expect '0 10.20.0.1' "netration.lan" 10.20.0.1 netration.lan
+[ "$(client curl -s --max-time 3 -o /dev/null -w '%{redirect_url}' --resolve netration.lan:80:10.20.0.1 http://netration.lan/)" = \
+    http://10.20.0.1:8443/ ] || die "netration.lan does not lead a signed-in device to the portal"
+pass "netration.lan opens the sign-in page"
 
 echo "all checks passed"

@@ -17,6 +17,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"netration/internal/firewall"
 )
 
 // Supervisor runs dnsmasq as a child process from a generated configuration,
@@ -26,13 +28,22 @@ type Supervisor struct {
 	Dir string    // holds the configuration and lease file; readable by dnsmasq
 	Log io.Writer // receives dnsmasq's log; standard error if nil
 
+	name    string // of the configuration file; "dnsmasq.conf" if empty
+	filters []*Supervisor
+
 	mu      sync.Mutex
 	cmd     *exec.Cmd
 	exited  chan struct{}
 	lastErr string
 }
 
-func (s *Supervisor) conf() string   { return filepath.Join(s.Dir, "dnsmasq.conf") }
+func (s *Supervisor) conf() string {
+	name := s.name
+	if name == "" {
+		name = "dnsmasq.conf"
+	}
+	return filepath.Join(s.Dir, name)
+}
 func (s *Supervisor) leases() string { return filepath.Join(s.Dir, "dnsmasq.leases") }
 
 // Gateway returns the server's address and prefix on the LAN.
@@ -64,11 +75,21 @@ func (s *Supervisor) Run(ctx context.Context) {
 				slog.Error("dnsmasq", "err", err)
 			}
 		}
+		for _, f := range s.filters {
+			if !f.running() {
+				if err := f.start(); err != nil {
+					slog.Error("filtering dnsmasq", "err", err)
+				}
+			}
+		}
 		s.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			s.mu.Lock()
 			s.stop()
+			for _, f := range s.filters {
+				f.stop()
+			}
 			s.mu.Unlock()
 			return
 		case <-time.After(5 * time.Second):
@@ -171,6 +192,54 @@ func (s *Supervisor) Apply(ctx context.Context, c Config) error {
 			return errors.Join(err, os.Remove(s.conf()))
 		}
 		return errors.Join(err, os.WriteFile(s.conf(), previous, 0o644), s.start())
+	}
+	return nil
+}
+
+// Filter runs one DNS server for each list of blocked domains, numbered from 1,
+// and stops any others. A server whose list has not changed is left alone.
+func (s *Supervisor) Filter(ctx context.Context, lists [][]string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for len(s.filters) > len(lists) {
+		last := s.filters[len(s.filters)-1]
+		last.stop()
+		s.filters = s.filters[:len(s.filters)-1]
+		if err := os.Remove(last.conf()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	if len(lists) == 0 {
+		return nil
+	}
+	gateway, err := s.gateway()
+	if err != nil {
+		return err
+	}
+	// Names and logging are as on the ordinary server.
+	main, err := os.ReadFile(s.conf())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for i, domains := range lists {
+		if i == len(s.filters) {
+			s.filters = append(s.filters, &Supervisor{Dir: s.Dir, Log: s.Log, name: fmt.Sprintf("dnsmasq-filter%d.conf", i+1)})
+		}
+		f := s.filters[i]
+		text, err := RenderFilter(s.LAN, gateway.Addr(), firewall.FilterPort+i+1, string(main), domains)
+		if err != nil {
+			return err
+		}
+		if old, err := os.ReadFile(f.conf()); err == nil && string(old) == text && f.running() {
+			continue
+		}
+		if err := os.WriteFile(f.conf(), []byte(text), 0o644); err != nil {
+			return err
+		}
+		f.stop()
+		if err := f.start(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

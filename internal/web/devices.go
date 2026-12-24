@@ -5,9 +5,12 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"netration/internal/auth"
 	"netration/internal/firewall"
@@ -45,23 +48,67 @@ func (d deviceView) Kind() string {
 	return "unknown"
 }
 
-// Name is the best name known for the device.
+// Name is the chosen name, or else the most telling one known.
 func (d deviceView) Name() string {
 	switch {
-	case d.Hostname != "":
+	case d.Nickname != "":
+		return d.Nickname
+	case d.Hostname != "" && !generated.MatchString(d.Hostname):
 		return d.Hostname
 	case d.Model != "":
 		return d.Model
 	case d.OS != "" && d.Type != "":
 		return d.OS + " " + strings.ToLower(d.Type)
+	case d.Hostname != "":
+		return d.Hostname
 	}
 	return "Unnamed device"
 }
 
+// generated matches host names that say nothing about which device it is.
+var generated = regexp.MustCompile(`(?i)^(android[-_][0-9a-f]{8,}|(desktop|laptop|win)-[0-9a-z]{7,}|[0-9a-f]{12})$`)
+
+const maxNickname = 40
+
+// rename gives one of a user's devices the name typed into the form.
+func rename(ctx context.Context, st *store.Store, userID int64, r *http.Request) error {
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	if utf8.RuneCountInString(name) > maxNickname || strings.ContainsFunc(name, unicode.IsControl) {
+		return errors.New("use a shorter name for the device")
+	}
+	return st.SetNickname(ctx, userID, strings.TrimSpace(r.PostFormValue("mac")), name)
+}
+
+func (a *Admin) renameDevice(r *http.Request) error {
+	userID, err := id(r)
+	if err != nil {
+		return err
+	}
+	return rename(r.Context(), a.Sessions.Store, userID, r)
+}
+
+func (p *Portal) renameDevice(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	u, _, err := p.owner(w, r)
+	if err != nil {
+		p.show(w, r, http.StatusForbidden, "")
+		return
+	}
+	switch err := rename(r.Context(), p.Sessions.Store, u.ID, r); {
+	case errors.Is(err, store.ErrNotFound):
+		p.show(w, r, http.StatusNotFound, "That device is not on your account.")
+	case err != nil:
+		p.show(w, r, http.StatusBadRequest, err.Error()+".")
+	default:
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	}
+}
+
 type deviceList struct {
-	Devices []deviceView
-	Action  string // where the block and unblock forms post to
-	ForUser bool   // the reader is the account's owner
+	Devices  []deviceView
+	Action   string // where the block and unblock forms post to
+	ForUser  bool   // the reader is the account's owner
+	ReadOnly bool   // the reader may not change these devices
 }
 
 func devicesOf(ctx context.Context, m *session.Manager, userID int64, thisMAC string) ([]deviceView, error) {
@@ -163,7 +210,8 @@ func (a *Admin) userPage(w http.ResponseWriter, r *http.Request) {
 	}
 	a.page(w, r, "user.html", "Users", map[string]any{"Status": status, "Usage": graph,
 		"GroupOptions": options(choices), "Self": who(r).id == u.ID, "History": history,
-		"List": deviceList{Devices: devices, Action: base + "/devices"}})
+		"Protected": u.IsAdmin,
+		"List":      deviceList{Devices: devices, Action: base + "/devices", ReadOnly: u.IsAdmin && who(r).role != store.RoleFull}})
 }
 
 func (a *Admin) deviceAction(block bool) func(*http.Request) error {

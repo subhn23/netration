@@ -76,7 +76,7 @@ func (a *Admin) send(ctx context.Context, c Alerts, text string) error {
 		}
 	}
 	if c.email() {
-		if err := sendMail(ctx, c, text); err != nil {
+		if err := sendMail(ctx, c, "NetRation alert", text); err != nil {
 			errs = append(errs, fmt.Errorf("email: %w", err))
 		}
 	}
@@ -84,7 +84,7 @@ func (a *Admin) send(ctx context.Context, c Alerts, text string) error {
 }
 
 // sendMail uses STARTTLS. The password is never sent without it.
-func sendMail(ctx context.Context, c Alerts, text string) error {
+func sendMail(ctx context.Context, c Alerts, subject, text string) error {
 	d := net.Dialer{Timeout: 15 * time.Second}
 	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(c.SMTPHost, c.SMTPPort))
 	if err != nil {
@@ -118,8 +118,8 @@ func sendMail(ctx context.Context, c Alerts, text string) error {
 		return err
 	}
 	// The addresses were parsed when saved, so they cannot add headers.
-	fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nSubject: NetRation alert\r\nDate: %s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n",
-		c.From, c.To, time.Now().Format(time.RFC1123Z), strings.ReplaceAll(text, "\n", "\r\n"))
+	fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n",
+		c.From, c.To, subject, time.Now().Format(time.RFC1123Z), strings.ReplaceAll(text, "\n", "\r\n"))
 	if err := w.Close(); err != nil {
 		return err
 	}
@@ -141,6 +141,9 @@ func (a *Admin) watch(ctx context.Context, n *notifier) {
 		n.waiting = append(n.waiting, fmt.Sprintf("The internet was unreachable for about %s.", outage.Round(time.Minute)))
 	}
 	c, err := a.alertConfig(ctx)
+	if err == nil {
+		a.warnUsers(ctx, c)
+	}
 	if err != nil || (!c.telegram() && !c.email()) {
 		n.waiting = nil
 		return
@@ -250,7 +253,7 @@ func (a *Admin) postAlerts(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		a.record(who(r).name, "failed: "+what+": "+err.Error(), remoteIP(r))
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		reject(w, err, http.StatusBadRequest)
 		return
 	}
 	a.record(who(r).name, what, remoteIP(r))

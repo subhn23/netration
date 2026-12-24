@@ -46,6 +46,7 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 	}
 	for _, q := range []string{
 		`DELETE FROM sessions WHERE user_id=?`,
+		`DELETE FROM quota_warnings WHERE user_id=?`,
 		`DELETE FROM usage WHERE user_id=?`,
 		`DELETE FROM traffic WHERE user_id=?`,
 		`DELETE FROM devices WHERE user_id=?`,

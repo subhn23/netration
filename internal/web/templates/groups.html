@@ -1,6 +1,7 @@
 {{template "top" .}}{{with .Data}}
 <p class="subtle">Speeds are in Mbps and shared by all of a user's devices. An empty speed or local quota means unlimited.</p>
 {{if not .HasLocal}}<p class="subtle">The local network limits take effect once you list your local networks on the <a href="/admin/network">Network</a> page. Until then, everything counts as internet.</p>{{end}}
+{{with .Problem}}<p class="warn">Websites are not being blocked: {{.}}</p>{{end}}
 {{range .Groups}}
 <su-card{{if not $.Data.Full}} inert{{end}}>
   <div class="card-head"><h2>{{icon "speed"}}{{.Name}}</h2><span class="subtle">{{size .QuotaBytes}} internet, {{.Period}} · {{.DeviceLimit}} device(s) per user</span></div>
@@ -31,6 +32,11 @@
       <label class="field">From <input type="time" name="hours_from" value="{{clock .Hours.From}}"></label>
       <label class="field">To <input type="time" name="hours_to" value="{{clock .Hours.To}}"></label>
     </div>
+    <h3>Blocked websites</h3>
+    <p class="subtle">Ticked kinds cannot be looked up by this group. Only well-known sites and your own categories are blocked. A VPN or encrypted DNS over HTTPS gets round it.</p>
+    {{$blocked := .Blocked}}<details class="kinds"><summary>{{if $blocked}}Change what is blocked{{else}}Nothing is blocked{{end}}</summary>
+      <div class="fields">{{range $.Data.Kinds}}<label class="tick"><input type="checkbox" name="block" value="{{.}}"{{if blocks $blocked .}} checked{{end}}> {{.}}</label>{{end}}</div>
+    </details>
     <h3>When a quota runs out</h3>
     <div class="fields">
       <nr-select label="Action" name="action" value="{{.ExhaustAction}}" options='[{"value":"block","label":"Block"},{"value":"throttle","label":"Slow down"}]'></nr-select>
@@ -76,6 +82,10 @@
       <label class="field">From <input type="time" name="hours_from"></label>
       <label class="field">To <input type="time" name="hours_to"></label>
     </div>
+    <h3>Blocked websites</h3>
+    <details class="kinds"><summary>Choose kinds to block</summary>
+      <div class="fields">{{range .Kinds}}<label class="tick"><input type="checkbox" name="block" value="{{.}}"> {{.}}</label>{{end}}</div>
+    </details>
     <h3>When a quota runs out</h3>
     <div class="fields">
       <nr-select label="Action" name="action" value="block" options='[{"value":"block","label":"Block"},{"value":"throttle","label":"Slow down"}]'></nr-select>

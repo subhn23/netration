@@ -84,6 +84,9 @@ func dirSize(dir string) (total uint64) {
 // healthProblems are warnings about the server itself.
 func (a *Admin) healthProblems() []string {
 	var out []string
+	if a.Sessions.FilterProblem() != "" {
+		out = append(out, "Websites are not being blocked. See the Health page.")
+	}
 	a.internet.mu.Lock()
 	down := !a.internet.checked.IsZero() && !a.internet.up
 	a.internet.mu.Unlock()
@@ -134,6 +137,9 @@ func (a *Admin) healthPage(w http.ResponseWriter, r *http.Request) {
 			add("Firewall service", "Running", false)
 			add("DHCP", "Running", false)
 		}
+	}
+	if p := a.Sessions.FilterProblem(); p != "" {
+		add("Website blocking", p, true)
 	}
 	if a.DataDir != "" {
 		if n, ok := free(a.DataDir); ok {
