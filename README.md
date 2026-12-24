@@ -107,3 +107,7 @@ The Logs page searches sign-ins, admin actions, DHCP, DNS lookups (off by defaul
 - Syslog is accepted only from the addresses listed on the Logs page, on UDP port 5514. UDP senders can be forged.
 - Searching and downloading logs is itself logged.
 - The log database has no authentication and listens on the server itself only.
+
+## License
+
+NetRation is licensed under the [Apache License 2.0](LICENSE). It bundles [Sutra UI](internal/web/static/sutra/LICENSE) (MIT) and the [IBM Plex fonts](internal/web/static/sutra/fonts/OFL-IBMPlex.txt) (SIL Open Font License).
