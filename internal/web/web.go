@@ -599,7 +599,11 @@ func (a *Admin) addUser(r *http.Request) error {
 	if len(users) >= firewall.MaxClass {
 		return errors.New("user limit reached")
 	}
-	hash, err := auth.Hash(r.PostFormValue("password"))
+	password := r.PostFormValue("password")
+	if err := auth.Check(password, name, auth.MinPasswordLen); err != nil {
+		return err
+	}
+	hash, err := auth.Hash(password)
 	if err != nil {
 		return err
 	}

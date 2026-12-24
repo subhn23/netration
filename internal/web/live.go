@@ -149,14 +149,15 @@ func (a *Admin) importUsers(r *http.Request) error {
 		if line == 1 && strings.EqualFold(name, "username") {
 			continue
 		}
+		weak := auth.Check(fields[1], name, auth.MinPasswordLen)
 		group, ok := byName[strings.ToLower(strings.TrimSpace(fields[2]))]
 		switch {
 		case name == "" || len(name) > 50:
 			return fmt.Errorf("entry %d: the username is empty or too long", line)
 		case taken[strings.ToLower(name)]:
 			return fmt.Errorf("entry %d: %s already exists", line, name)
-		case len(fields[1]) < auth.MinPasswordLen:
-			return fmt.Errorf("entry %d: the password needs at least %d characters", line, auth.MinPasswordLen)
+		case weak != nil:
+			return fmt.Errorf("entry %d: %w", line, weak)
 		case !ok:
 			return fmt.Errorf("entry %d: there is no such group", line)
 		}

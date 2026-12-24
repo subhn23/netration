@@ -150,6 +150,8 @@ The operating system and type come from the browser's own description, so a devi
 
 Users change their password on their own page; admins reset it on the user's page. Both sign out the user's other devices.
 
+A new password needs 8 characters, or 12 for an administrator. Common words and patterns (also dressed up, such as `P@ssw0rd2024`), too few different characters, short all-digit passwords and ones built on the username are refused. No mix of capitals or symbols is required, and passwords are not sent to any outside service. Passwords set earlier are not rechecked.
+
 ## The user's page
 
 After signing in, users see one page: their balance and reset date, a graph of their own data use (24 hours, 7 days or 30 days; internet or local), their devices and a password change. It works without JavaScript. A device that is online as a user sees all of this without typing a password, so someone who copies that device's MAC and IP addresses sees it too and can block its devices. Changing the password still needs the current one, and the Admin Console still needs the password.

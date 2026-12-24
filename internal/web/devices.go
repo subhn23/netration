@@ -280,13 +280,12 @@ func (p *Portal) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	password := r.PostFormValue("password")
+	weak := auth.Check(password, u.Username, minPassword(u.IsAdmin))
 	switch {
 	case !auth.Verify(u.PasswordHash, r.PostFormValue("current_password")):
 		p.show(w, r, http.StatusForbidden, "The current password is wrong.")
-	case len(password) < auth.MinPasswordLen:
-		p.show(w, r, http.StatusBadRequest, "The new password needs at least 8 characters.")
-	case u.IsAdmin && len(password) < minAdminPassword:
-		p.show(w, r, http.StatusBadRequest, "Admin passwords need at least 12 characters.")
+	case weak != nil:
+		p.show(w, r, http.StatusBadRequest, weak.Error()+".")
 	case password != r.PostFormValue("repeat_password"):
 		p.show(w, r, http.StatusBadRequest, "The two new passwords are not the same.")
 	default:
@@ -339,8 +338,8 @@ func (a *Admin) resetPassword(r *http.Request) error {
 		return err
 	}
 	password := r.PostFormValue("password")
-	if u.IsAdmin && len(password) < minAdminPassword {
-		return errShortAdminPassword
+	if err := auth.Check(password, u.Username, minPassword(u.IsAdmin)); err != nil {
+		return err
 	}
 	return a.Sessions.SetPassword(r.Context(), userID, password, "")
 }
@@ -351,4 +350,12 @@ func inZone(t time.Time, zone *time.Location) time.Time {
 		return t
 	}
 	return t.In(zone)
+}
+
+// minPassword is the shortest password for an account.
+func minPassword(admin bool) int {
+	if admin {
+		return minAdminPassword
+	}
+	return auth.MinPasswordLen
 }

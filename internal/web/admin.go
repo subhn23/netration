@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -98,8 +99,8 @@ func (a *Admin) Bootstrap(ctx context.Context, password string) error {
 	if err != nil || len(admins) > 0 {
 		return err
 	}
-	if len(password) < minAdminPassword {
-		return errors.New("there is no administrator yet: set NETRATION_ADMIN_PASSWORD to at least 12 characters")
+	if err := auth.Check(password, firstAdmin, minAdminPassword); err != nil {
+		return fmt.Errorf("there is no administrator yet, and NETRATION_ADMIN_PASSWORD cannot be used: %w", err)
 	}
 	hash, err := auth.Hash(password)
 	if err != nil {
@@ -136,8 +137,6 @@ func (a *Admin) Bootstrap(ctx context.Context, password string) error {
 }
 
 const minAdminPassword = 12
-
-var errShortAdminPassword = errors.New("admin passwords need at least 12 characters")
 
 func (a *Admin) record(admin, message, ip string) {
 	slog.Info("admin", "who", admin, "what", message)
@@ -303,8 +302,8 @@ func (a *Admin) addAdmin(r *http.Request) error {
 	if name == "" || len(name) > 50 {
 		return errors.New("enter a username")
 	}
-	if len(password) < minAdminPassword {
-		return errShortAdminPassword
+	if err := auth.Check(password, name, minAdminPassword); err != nil {
+		return err
 	}
 	st := a.Sessions.Store
 	u, err := st.UserByName(ctx, name)
