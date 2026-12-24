@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"netration/internal/auth"
+	"netration/internal/backup"
 	"netration/internal/dhcp"
 	"netration/internal/events"
 	"netration/internal/firewall"
@@ -191,11 +192,29 @@ func run() error {
 	}
 
 	if err := st.SetSetting(ctx, "dhcp",
-		`{"enabled":true,"range_start":"10.20.0.10","range_end":"10.20.3.250","lease_hours":8}`); err != nil {
+		`{"enabled":true,"range_start":"10.20.0.10","range_end":"10.20.3.250","lease_hours":8,"log_queries":true}`); err != nil {
 		return err
 	}
 
 	if err := st.SetSetting(ctx, session.LocalSetting, "192.168.1.0/24"); err != nil {
+		return err
+	}
+
+	// Made-up lookups for the Websites page.
+	var lookups []store.SiteLookup
+	people, err := st.Users(ctx)
+	if err != nil {
+		return err
+	}
+	for _, u := range people {
+		for _, domain := range []string{"google.com", "youtube.com", "whatsapp.net", "instagram.com", "github.com",
+			"wikipedia.org", "amazon.in", "gstatic.com", "example.org"} {
+			for range rand.IntN(40) {
+				lookups = append(lookups, store.SiteLookup{UserID: u.ID, Domain: domain, Time: time.Now()})
+			}
+		}
+	}
+	if err := st.CountSites(ctx, lookups); err != nil {
 		return err
 	}
 
@@ -229,14 +248,15 @@ func run() error {
 
 	net := &network{clients: map[firewall.Client]firewall.Counter{}}
 	vl := &logs.Server{Binary: "victoria-logs", Dir: dir + "/logs", Listen: logAddr}
-	logging := &web.Logging{Store: st, Server: vl, Events: net.Events,
+	logging := &web.Logging{Store: st, Server: vl, Events: net.Events, Location: time.Local,
 		Shipper: &logs.Shipper{Store: logs.Client{URL: "http://" + logAddr}}}
 	if err := logging.Load(ctx); err != nil {
 		return err
 	}
 	sessions := &session.Manager{Store: st, FW: net, Location: time.Local, Record: logging.Record,
 		Leases: func(context.Context) ([]dhcp.Lease, error) { return leases, nil }}
-	admin := &web.Admin{Sessions: sessions, DHCP: net, PortalURL: "http://" + portalAddr, Logs: logging}
+	admin := &web.Admin{Sessions: sessions, DHCP: net, PortalURL: "http://" + portalAddr, Logs: logging,
+		Backup: &backup.Runner{Store: st, DB: dir + "/demo.db"}, DataDir: dir}
 	if err := admin.Bootstrap(ctx, password); err != nil {
 		return err
 	}
@@ -252,7 +272,7 @@ func run() error {
 		stop()
 		wg.Wait()
 	}()
-	for _, f := range []func(context.Context){vl.Run, logging.Shipper.Run, logging.Run} {
+	for _, f := range []func(context.Context){vl.Run, logging.Shipper.Run, logging.Run, admin.Watch} {
 		wg.Go(func() { f(ctx) })
 	}
 	for i, user := range []string{"asha", "ravi"} {

@@ -464,3 +464,74 @@ func TestSetPassword(t *testing.T) {
 		t.Fatalf("old password: %v", err)
 	}
 }
+
+func TestUserSpeedLimit(t *testing.T) {
+	m, _, u := setup(t)
+	ctx := context.Background()
+	if err := m.Store.SetGroupRules(ctx, u.Group.ID, store.Rules{DownKbps: 8000, ExhaustAction: store.Throttle, ThrottleKbps: 500}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Login(ctx, "asha", password, phone); err != nil {
+		t.Fatal(err)
+	}
+	check := func(down, up uint32) {
+		t.Helper()
+		if err := m.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if l := limits[phone]; l.DownKbps != down || l.UpKbps != up || l.LocalDownKbps != 0 || l.LocalUpKbps != 0 {
+			t.Fatalf("limit = %+v, want down %d up %d", l, down, up)
+		}
+	}
+	set := func(down, up uint32) {
+		t.Helper()
+		if err := m.Store.SetUserSpeed(ctx, u.ID, down, up); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(2000, 1000)
+	check(2000, 1000)
+	set(20000, 0) // cannot exceed the group
+	check(8000, 0)
+	set(0, 0)
+	check(8000, 0)
+	set(300, 1000)
+	u, err := m.Store.UserByID(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := (Status{User: u, Throttled: true}).limit(); got.DownKbps != 300 || got.UpKbps != 500 {
+		t.Fatalf("out of quota: %+v", got)
+	}
+	if err := m.Store.SetUserSpeed(ctx, 999, 1, 1); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unknown user: %v", err)
+	}
+}
+
+func TestDeleteUser(t *testing.T) {
+	m, fw, u := setup(t)
+	ctx := context.Background()
+	if err := m.Login(ctx, "asha", password, phone); err != nil {
+		t.Fatal(err)
+	}
+	// Give every table that refers to the user something to hold.
+	fw.use(phone, 10, 10)
+	if err := errors.Join(m.Tick(ctx), m.TopUp(ctx, u.ID, 5),
+		m.Store.SaveDevice(ctx, store.Device{MAC: laptop.MAC, UserID: u.ID}),
+		m.Store.CreateLogin(ctx, u.ID, phone.MAC, "token", time.Now(), time.Now().Add(time.Hour)),
+		m.Store.CountSites(ctx, []store.SiteLookup{{UserID: u.ID, Domain: "example.com", Time: time.Now()}})); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteUser(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fw[phone]; ok {
+		t.Error("still online")
+	}
+	if _, err := m.Store.UserByID(ctx, u.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("user still there: %v", err)
+	}
+	if err := m.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

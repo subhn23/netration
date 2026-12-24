@@ -29,6 +29,7 @@ type adminSession struct {
 	id      int64
 	name    string
 	hash    string // users only: a changed password ends the session
+	role    string // of an administrator, read on each request
 	expires time.Time
 }
 
@@ -184,6 +185,7 @@ func (a *Admin) session(r *http.Request) (adminSession, bool) {
 	if err != nil || !u.IsAdmin || !u.Enabled || u.PasswordHash != s.hash {
 		return adminSession{}, false
 	}
+	s.role = u.Role
 	return s, true
 }
 
@@ -191,6 +193,11 @@ func (a *Admin) session(r *http.Request) (adminSession, bool) {
 func (a *Admin) console(pages http.Handler, signIn string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s, ok := a.session(r); ok {
+			if err := a.permit(r, s.role); err != nil {
+				a.record(s.name, "refused: "+r.Method+" "+clip(r.URL.Path), remoteIP(r))
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
+			}
 			pages.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, s)))
 			return
 		}
@@ -318,7 +325,28 @@ func (a *Admin) addAdmin(r *http.Request) error {
 			return err
 		}
 	}
-	return st.SetAdmin(ctx, u.ID, true)
+	if err := st.SetAdmin(ctx, u.ID, true); err != nil {
+		return err
+	}
+	if role := r.PostFormValue("role"); role != "" && role != "full" {
+		return st.SetAdminRole(ctx, u.ID, role)
+	}
+	return nil
+}
+
+func (a *Admin) setRole(r *http.Request) error {
+	target, err := id(r)
+	if err != nil {
+		return err
+	}
+	if target == who(r).id {
+		return errors.New("you cannot change your own role")
+	}
+	role := r.PostFormValue("role")
+	if role == "full" {
+		role = store.RoleFull
+	}
+	return a.Sessions.Store.SetAdminRole(r.Context(), target, role)
 }
 
 // removeAdmin takes the role away; the user account stays.
@@ -343,7 +371,30 @@ func (a *Admin) pages() http.Handler {
 	private.HandleFunc("POST /users/{id}/devices/unblock", a.action("/users/{id}", a.deviceAction(false)))
 	private.HandleFunc("POST /users/{id}/devices/signout", a.action("/users/{id}", a.signOutDevice))
 	private.HandleFunc("POST /users/{id}/password", a.action("/users/{id}", a.resetPassword))
+	private.HandleFunc("POST /users/{id}/speed", a.action("/users/{id}", a.setSpeed))
+	private.HandleFunc("POST /users/{id}/edit", a.action("/users/{id}", a.editUser))
+	private.HandleFunc("POST /users/{id}/delete", a.action("/users", a.deleteUser))
 	private.HandleFunc("GET /groups", a.groupsPage)
+	private.HandleFunc("POST /groups/{id}/delete", a.action("/groups", a.deleteGroup))
+	private.HandleFunc("GET /backups", a.backupsPage)
+	private.HandleFunc("POST /backups/key", a.newBackupKey)
+	private.HandleFunc("POST /backups/destinations", a.addDestinations)
+	private.HandleFunc("POST /backups/destinations/remove", a.removeDestination)
+	private.HandleFunc("POST /backups/run", a.runBackup)
+	private.HandleFunc("POST /backups/download", a.downloadBackup)
+	private.HandleFunc("GET /sites", a.sitesPage)
+	private.HandleFunc("POST /sites/categories", a.limitedAction("/sites", 256<<10, a.setSiteRules))
+	private.HandleFunc("POST /sites/group", a.groupSites)
+	private.HandleFunc("GET /live", a.livePage)
+	private.HandleFunc("GET /reports", a.reportsPage)
+	private.HandleFunc("POST /users/import", a.limitedAction("/users", 64<<10, a.importUsers))
+	private.HandleFunc("GET /health", a.healthPage)
+	private.HandleFunc("GET /alerts", a.alertsPage)
+	private.HandleFunc("POST /alerts", a.postAlerts)
+	private.HandleFunc("POST /sites/watch", a.action("/sites", a.setWatch))
+	private.HandleFunc("GET /vouchers", a.vouchersPage)
+	private.HandleFunc("POST /vouchers", a.makeVouchers)
+	private.HandleFunc("POST /vouchers/clear", a.action("/vouchers", a.clearVouchers))
 	private.HandleFunc("GET /network", a.network)
 	private.HandleFunc("GET /logs", a.logsPage)
 	private.HandleFunc("GET /admins", a.adminsPage)
@@ -362,6 +413,7 @@ func (a *Admin) pages() http.Handler {
 	private.HandleFunc("POST /devices/remove", a.action("/network", a.removeDevice))
 	private.HandleFunc("POST /logs/settings", a.action("/logs", a.setLogging))
 	private.HandleFunc("POST /admins", a.action("/admins", a.addAdmin))
+	private.HandleFunc("POST /admins/{id}/role", a.action("/admins", a.setRole))
 	private.HandleFunc("POST /admins/{id}/delete", a.action("/admins", a.removeAdmin))
 
 	return private

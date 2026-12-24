@@ -1,0 +1,29 @@
+{{template "top" .}}{{with .Data}}
+<p class="subtle">Dashboard warnings are sent here when they first appear: the internet link, disk, firewall service, DHCP, logs, backups and watched websites. No user names are sent.</p>
+{{if .Sent}}<p role="status">Test alert sent.</p>{{end}}
+<su-card><h2>{{icon "alert"}}Where to send them</h2>
+  <form method="post" action="/admin/alerts">
+    <h3>Telegram</h3>
+    <p class="subtle">Create a bot with @BotFather, send it a message, and enter its token and your chat ID.</p>
+    <div class="fields">
+      <label class="field">Bot token <input name="telegram_token" type="password" autocomplete="off" placeholder="{{if .HasToken}}saved{{end}}"></label>
+      <label class="field">Chat ID <input name="telegram_chat" value="{{.C.TelegramChat}}" autocomplete="off"></label>
+    </div>
+    <h3>Email</h3>
+    <div class="fields">
+      <label class="field">SMTP server <input name="smtp_host" value="{{.C.SMTPHost}}"></label>
+      <label class="field">Port <input name="smtp_port" value="{{or .C.SMTPPort "587"}}" inputmode="numeric"></label>
+      <label class="field">Username <input name="smtp_user" value="{{.C.SMTPUser}}" autocomplete="off"></label>
+      <label class="field">Password <input name="smtp_password" type="password" autocomplete="off" placeholder="{{if .HasPassword}}saved{{end}}"></label>
+      <label class="field">From <input name="from" type="email" value="{{.C.From}}"></label>
+      <label class="field">To <input name="to" type="email" value="{{.C.To}}"></label>
+    </div>
+    <p class="subtle">Use a port with STARTTLS, usually 587. Empty secret fields keep what is saved. Clear the chat ID or server to turn a channel off.</p>
+    <div class="fields">
+      <label class="field">Your password <input name="current_password" type="password" autocomplete="current-password" required></label>
+      <su-button type="submit">Save{{btnicon "save"}}</su-button>
+      {{if .Enabled}}<button class="action" name="test" value="1">Send a test</button>{{end}}
+    </div>
+  </form>
+</su-card>
+{{end}}{{template "bottom"}}

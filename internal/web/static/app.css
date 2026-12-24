@@ -34,7 +34,7 @@ td.num, th.num { text-align: end; font-variant-numeric: tabular-nums; white-spac
 .row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; justify-content: flex-end; }
 .row-actions form { display: flex; gap: 4px; align-items: end; margin: 0; }
 label.field { display: block; font-size: .75rem; color: var(--su-text-subtle); }
-.field input, .login input, td input, td select { display: block; width: 100%; min-height: 48px; padding: 8px 12px; font: inherit;
+.field input, .field select, .login input, td input:not([type=checkbox]), td select { display: block; width: 100%; min-height: 48px; padding: 8px 12px; font: inherit;
   color: var(--su-text); background: var(--su-layer-raised); border: 0; border-radius: 0; border-bottom: 1px solid var(--su-border-strong); }
 td .field { width: 90px; }
 td select { width: auto; }
@@ -223,3 +223,18 @@ aside nav a.my-account { border-block-start: 1px solid var(--su-border); margin-
   aside nav a { flex: none; white-space: nowrap; }
   aside nav a.my-account { border-block-start: 0; margin-block-start: 0; }
 }
+
+label.field textarea { width: 100%; box-sizing: border-box; font: 13px/1.5 ui-monospace, monospace; padding: 8px; background: var(--su-layer); color: inherit; border: 1px solid; }
+td input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--su-accent); vertical-align: middle; }
+/* Wide tables with buttons in each row. */
+table.tight th, table.tight td { padding-inline: 6px; }
+/* Keep buttons and notes clear of the fields above them. */
+form:not(.fields) > su-button, form:not(.fields) > label.field, form:not(.fields) > .fields { margin-top: 12px; }
+.fields + su-button { margin-top: 12px; }
+su-card > .scroll + p, su-card > form + p { margin-top: 12px; }
+su-card > form + .scroll, su-card > .fields + .scroll { margin-top: 16px; }
+.choose { display: flex; gap: 4px; align-items: center; margin: 0; }
+.fields + p { margin-top: 12px; }
+/* Settings an admin may only read. */
+su-card[inert] form { opacity: .65; }
+su-card[inert] su-button { display: none; }

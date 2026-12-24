@@ -31,3 +31,32 @@ document.querySelectorAll('.swatches input').forEach((swatch) => {
     if (own) own.value = '';
   });
 });
+
+// Hand an encrypted backup to the phone's share sheet.
+const share = document.querySelector('.share-backup');
+if (share && navigator.canShare?.({ files: [new File(['x'], 'x.txt', { type: 'text/plain' })] })) {
+  let file;
+  share.hidden = false;
+  share.addEventListener('click', async () => {
+    try {
+      if (!file) {
+        const res = await fetch('/admin/backups/download', { method: 'POST' });
+        if (!res.ok) throw new Error(await res.text());
+        const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition'))[1];
+        file = new File([await res.blob()], name, { type: 'text/plain' });
+      }
+      await navigator.share({ files: [file] });
+    } catch (err) {
+      // Preparing the file can take longer than the browser allows after a tap.
+      if (file && err.name === 'NotAllowedError') share.textContent = 'Tap again to share';
+      else if (err.name !== 'AbortError') share.textContent = 'Sharing failed. Download instead.';
+    }
+  });
+}
+
+// Tick or clear every row of a table at once.
+document.querySelectorAll('.tick-all').forEach((all) => {
+  all.addEventListener('change', () => {
+    all.closest('form').querySelectorAll('input[name=domain]').forEach((box) => { box.checked = all.checked; });
+  });
+});

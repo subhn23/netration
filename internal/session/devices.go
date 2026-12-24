@@ -26,7 +26,7 @@ func (m *Manager) Authenticate(ctx context.Context, username, password string) (
 	if !auth.Verify(u.PasswordHash, password) {
 		return store.User{}, ErrCredentials
 	}
-	if !u.Enabled {
+	if !u.Enabled || u.Expired(m.now()) {
 		return store.User{}, ErrDisabled
 	}
 	return u, nil
@@ -114,7 +114,8 @@ func (m *Manager) idle(s store.Session) bool {
 // forgets lists why a session ends on purpose, so that the device must not be
 // signed in again by itself.
 var forgets = map[string]bool{"logout": true, "disconnected by admin": true, "signed out by user": true,
-	"device blocked": true, "blocked by admin": true, "password changed": true}
+	"device blocked": true, "blocked by admin": true, "password changed": true,
+	"account expired": true}
 
 // SignOutDevice takes one of a user's devices offline and forgets it.
 func (m *Manager) SignOutDevice(ctx context.Context, userID int64, mac string) error {

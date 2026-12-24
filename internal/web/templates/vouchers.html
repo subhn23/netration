@@ -1,0 +1,28 @@
+{{template "top" .}}{{with .Data}}
+{{if .Made}}<su-card><h2>{{icon "key"}}New vouchers</h2>
+  <p><strong>Copy or print these now. The passwords are not shown again.</strong> They work until {{.Until.Format "02 Jan 2006 15:04"}}.</p>
+  <div class="scroll"><table>
+    <tr><th>Username</th><th>Password</th></tr>
+    {{range .Made}}<tr><td class="mono">{{.Username}}</td><td class="mono">{{.Password}}</td></tr>{{end}}
+  </table></div>
+</su-card>{{end}}
+{{if .Write}}<su-card><h2>{{icon "plus"}}Make guest vouchers</h2>
+  {{if .HasGroups}}
+  <p class="subtle">Each is a temporary account with its group's limits. The time counts from now.</p>
+  <form method="post" action="/admin/vouchers" class="fields">
+    <label class="field">How many <input name="count" type="number" min="1" max="50" value="1" required></label>
+    <label class="field">Valid for (hours) <input name="hours" type="number" min="1" max="2160" value="24" required></label>
+    <nr-select label="Group" name="group" options="{{.GroupOptions}}" required></nr-select>
+    <su-button type="submit">Make vouchers{{btnicon "plus"}}</su-button>
+  </form>
+  {{else}}<p>Add a <a href="/admin/groups">group</a> for guests first.</p>{{end}}
+</su-card>{{end}}
+<su-card><h2>{{icon "users"}}Guest accounts</h2>
+  <div class="scroll"><table>
+    <tr><th>Username</th><th>Group</th><th>Valid until</th><th></th></tr>
+    {{range .Guests}}<tr><td><a href="/admin/users/{{.ID}}">{{.Username}}</a></td><td>{{.Group.Name}}</td><td>{{.Expires.Format "02 Jan 15:04"}}</td><td>{{if .Over}}<su-tag status="error">Expired</su-tag>{{end}}</td></tr>
+    {{else}}<tr><td colspan="4" class="subtle">No guest accounts.</td></tr>{{end}}
+  </table></div>
+  {{if and .Write .Over}}<form method="post" action="/admin/vouchers/clear"><su-button type="submit" kind="ghost">Delete {{.Over}} expired{{btnicon "trash"}}</su-button></form>{{end}}
+</su-card>
+{{end}}{{template "bottom"}}

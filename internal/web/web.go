@@ -12,12 +12,15 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"netration/internal/auth"
+	"netration/internal/backup"
 	"netration/internal/dhcp"
 	"netration/internal/firewall"
 	"netration/internal/logs"
@@ -41,6 +44,9 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	},
 	"size":    bytesText,
 	"gbvalue": gbValue,
+	"speed":   speedText,
+	"clock":   func(m uint16) string { return fmt.Sprintf("%02d:%02d", m/60, m%60) },
+	"week":    func() []string { return []string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"} },
 	"icon":    func(name string) template.HTML { return icon(name, "") },
 	"title": func(data any, title string) map[string]any {
 		out := map[string]any{"Title": title}
@@ -57,7 +63,7 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 func render(w http.ResponseWriter, code int, name string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 	w.WriteHeader(code)
 	if err := templates.ExecuteTemplate(w, name, data); err != nil {
 		slog.Error("render", "template", name, "err", err)
@@ -177,8 +183,15 @@ type Admin struct {
 	Sessions  *session.Manager
 	Logs      *Logging // may be nil
 	auth      adminAuth
-	DHCP      DHCP // may be nil
-	PortalURL string
+	DHCP      DHCP           // may be nil
+	Backup    *backup.Runner // may be nil
+	uploading atomic.Bool
+
+	DataDir     string                      // where the database and logs are; may be empty
+	Probe       func(context.Context) error // tests the internet link; may be nil
+	TelegramAPI string                      // overridden in tests
+	internet    link
+	PortalURL   string
 }
 
 // DHCP is how the admin screen controls the DHCP server.
@@ -318,8 +331,13 @@ func (a *Admin) usersPage(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	search := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	only := r.URL.Query().Get("group")
 	rows := make([]userRow, 0, len(users))
 	for _, u := range users {
+		if !strings.Contains(strings.ToLower(u.Username), search) || (only != "" && only != u.Group.Name) {
+			continue
+		}
 		st, err := a.Sessions.Status(ctx, u)
 		if err != nil {
 			fail(w, err)
@@ -332,7 +350,7 @@ func (a *Admin) usersPage(w http.ResponseWriter, r *http.Request) {
 		choices = append(choices, [2]string{strconv.FormatInt(g.ID, 10), g.Name})
 	}
 	a.page(w, r, "users.html", "Users", map[string]any{
-		"Groups": groups, "GroupOptions": options(choices), "Users": rows, "Sessions": sessions, "HasLocal": len(local) > 0})
+		"Groups": groups, "GroupOptions": options(choices), "Users": rows, "Search": search, "Only": only, "Sessions": sessions, "HasLocal": len(local) > 0})
 }
 
 func (a *Admin) groupsPage(w http.ResponseWriter, r *http.Request) {
@@ -346,7 +364,16 @@ func (a *Admin) groupsPage(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	a.page(w, r, "groups.html", "Groups", map[string]any{"Groups": groups, "HasLocal": len(local) > 0})
+	users, err := a.Sessions.Store.Users(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	members := map[int64]int{}
+	for _, u := range users {
+		members[u.Group.ID]++
+	}
+	a.page(w, r, "groups.html", "Groups", map[string]any{"Groups": groups, "Members": members, "HasLocal": len(local) > 0})
 }
 
 // options encodes value and label pairs for a Sutra select.
@@ -361,7 +388,13 @@ func options(pairs [][2]string) string {
 
 // page renders an admin screen inside the common layout.
 func (a *Admin) page(w http.ResponseWriter, r *http.Request, name, title string, data map[string]any) {
-	render(w, http.StatusOK, name, map[string]any{"Title": title, "Admin": who(r).name, "Data": data,
+	if data == nil {
+		data = map[string]any{}
+	}
+	// Forms a role may not use are left out; permit enforces it.
+	full, write := who(r).role == store.RoleFull, who(r).role != store.RoleViewer
+	data["Full"], data["Write"] = full, write
+	render(w, http.StatusOK, name, map[string]any{"Title": title, "Admin": who(r).name, "Data": data, "Full": full, "Write": write,
 		"Brand": loadBrand(r.Context(), a.Sessions.Store)})
 }
 
@@ -418,6 +451,10 @@ func rules(r *http.Request) (store.Rules, error) {
 	if err := errors.Join(errDown, errUp, errSlow, errLocalDown, errLocalUp, errLocalQuota, errDevices); err != nil {
 		return out, err
 	}
+	var errHours error
+	if out.Hours, errHours = hours(r); errHours != nil {
+		return out, errHours
+	}
 	switch {
 	case out.ExhaustAction != store.Block && out.ExhaustAction != store.Throttle:
 		return out, errors.New("choose block or slow down")
@@ -425,6 +462,37 @@ func rules(r *http.Request) (store.Rules, error) {
 		return out, errors.New("enter the reduced speed to use when the quota runs out")
 	}
 	return out, nil
+}
+
+// hours reads a group's internet hours from its form. No day ticked means no
+// limit.
+func hours(r *http.Request) (store.Hours, error) {
+	var h store.Hours
+	for _, v := range r.PostForm["day"] {
+		d, err := strconv.Atoi(v)
+		if err != nil || d < 0 || d > 6 {
+			return h, errors.New("choose days of the week")
+		}
+		h.Days |= 1 << d
+	}
+	if h.Days == 0 {
+		return h, nil
+	}
+	for _, x := range []struct {
+		name string
+		into *uint16
+	}{{"hours_from", &h.From}, {"hours_to", &h.To}} {
+		v := r.PostFormValue(x.name)
+		if v == "" {
+			continue
+		}
+		t, err := time.Parse("15:04", v)
+		if err != nil {
+			return h, errors.New("enter times as HH:MM")
+		}
+		*x.into = uint16(t.Hour()*60 + t.Minute())
+	}
+	return h, nil
 }
 
 func (a *Admin) setRules(r *http.Request) error {
@@ -459,12 +527,46 @@ func (a *Admin) setRules(r *http.Request) error {
 				return errors.New("enter at least 1 device")
 			}
 		}
+		// So do the name and reset period.
+		name, period := strings.TrimSpace(r.PostFormValue("name")), r.PostFormValue("period")
+		if name == "" {
+			name = g.Name
+		}
+		if period == "" {
+			period = g.Period
+		}
+		if len(name) > 50 || !quota.ValidPeriod(period) {
+			return errors.New("enter a shorter name and choose a reset period")
+		}
+		if err := a.Sessions.Store.UpdateGroup(r.Context(), group, name, period); err != nil {
+			return err
+		}
 		if err := a.Sessions.Store.SetGroupAllowance(r.Context(), group, quotaBytes, devices); err != nil {
 			return err
 		}
 		return a.Sessions.Store.SetGroupRules(r.Context(), group, x)
 	}
 	return store.ErrNotFound
+}
+
+func (a *Admin) deleteGroup(r *http.Request) error {
+	group, err := id(r)
+	if err != nil {
+		return err
+	}
+	groups, err := a.Sessions.Store.Groups(r.Context())
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(groups, func(g store.Group) bool { return g.ID == group })
+	if i < 0 {
+		return store.ErrNotFound
+	}
+	if err := a.Sessions.Store.DeleteGroup(r.Context(), group); err != nil {
+		return err
+	}
+	a.record(who(r).name, "deleted group "+groups[i].Name, remoteIP(r))
+	return nil
 }
 
 func (a *Admin) addGroup(r *http.Request) error {
@@ -504,6 +606,52 @@ func (a *Admin) addUser(r *http.Request) error {
 	return a.Sessions.Store.AddUser(r.Context(), name, hash, group)
 }
 
+// editUser renames a user or moves them to another group. Their limits follow at
+// the next usage check.
+func (a *Admin) editUser(r *http.Request) error {
+	ctx := r.Context()
+	user, err := id(r)
+	if err != nil {
+		return err
+	}
+	name := strings.TrimSpace(r.PostFormValue("username"))
+	group, err := strconv.ParseInt(r.PostFormValue("group"), 10, 64)
+	if err != nil || name == "" || len(name) > 50 {
+		return errors.New("enter a username and choose a group")
+	}
+	old, err := a.Sessions.Store.UserByID(ctx, user)
+	if err != nil {
+		return err
+	}
+	if err := a.Sessions.Store.UpdateUser(ctx, user, name, group); err != nil {
+		return err
+	}
+	if old.Username != name {
+		a.record(who(r).name, "renamed user "+old.Username+" to "+name, remoteIP(r))
+	}
+	return nil
+}
+
+func (a *Admin) deleteUser(r *http.Request) error {
+	user, err := id(r)
+	if err != nil {
+		return err
+	}
+	if user == who(r).id {
+		return errors.New("you cannot delete your own account")
+	}
+	u, err := a.Sessions.Store.UserByID(r.Context(), user)
+	if err != nil {
+		return err
+	}
+	if err := a.Sessions.DeleteUser(r.Context(), user); err != nil {
+		return err
+	}
+	// The number in the address means nothing once the account is gone.
+	a.record(who(r).name, "deleted user "+u.Username, remoteIP(r))
+	return nil
+}
+
 func id(r *http.Request) (int64, error) { return strconv.ParseInt(r.PathValue("id"), 10, 64) }
 
 func (a *Admin) topUp(r *http.Request) error {
@@ -516,6 +664,21 @@ func (a *Admin) topUp(r *http.Request) error {
 		return err
 	}
 	return a.Sessions.TopUp(r.Context(), user, bytes)
+}
+
+// setSpeed limits one user's internet speed. Sessions pick it up at the next
+// usage check.
+func (a *Admin) setSpeed(r *http.Request) error {
+	user, err := id(r)
+	if err != nil {
+		return err
+	}
+	down, errDown := kbps(r.PostFormValue("down_mbps"))
+	up, errUp := kbps(r.PostFormValue("up_mbps"))
+	if err := errors.Join(errDown, errUp); err != nil {
+		return err
+	}
+	return a.Sessions.Store.SetUserSpeed(r.Context(), user, down, up)
 }
 
 func (a *Admin) enable(enabled bool) func(*http.Request) error {

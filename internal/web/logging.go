@@ -16,6 +16,7 @@ import (
 
 	"netration/internal/events"
 	"netration/internal/logs"
+	"netration/internal/sites"
 	"netration/internal/store"
 )
 
@@ -38,7 +39,8 @@ type Logging struct {
 	Shipper *logs.Shipper
 	Server  *logs.Server // nil if the log server is run separately
 	// Events returns what the agent has seen since the last call.
-	Events func(context.Context) (events.Batch, error)
+	Events   func(context.Context) (events.Batch, error)
+	Location *time.Location // may be nil
 
 	mu       sync.Mutex
 	settings LogSettings
@@ -117,6 +119,15 @@ func (l *Logging) Collect(ctx context.Context) error {
 			byIP[s.IP] = append(byIP[s.IP], s)
 		}
 		connections := l.Settings().Connections
+		userIDs := map[string]int64{}
+		users, err := l.Store.Users(ctx)
+		if err != nil {
+			return err
+		}
+		for _, u := range users {
+			userIDs[u.Username] = u.ID
+		}
+		var lookups []store.SiteLookup
 		for _, e := range batch.Events {
 			entry := logs.Entry{Time: e.Time, Type: e.Kind, Message: e.Msg, IP: e.IP, MAC: e.MAC,
 				Dst: e.Dst, Port: e.Port, Proto: e.Proto}
@@ -134,8 +145,27 @@ func (l *Logging) Collect(ctx context.Context) error {
 				continue
 			}
 			l.Record(entry)
+			if id, ok := userIDs[entry.User]; ok && e.Kind == logs.DNS {
+				// A device asks for several record types; count the address one.
+				if name, isAddress := strings.CutSuffix(e.Msg, " (A)"); isAddress {
+					if domain, ok := sites.Domain(name); ok {
+						lookups = append(lookups, store.SiteLookup{UserID: id, Domain: domain, Time: l.local(e.Time)})
+					}
+				}
+			}
+		}
+		if err := l.Store.CountSites(ctx, lookups); err != nil {
+			return err
 		}
 	}
+}
+
+// local is t in the site's time zone, which decides the day it counts for.
+func (l *Logging) local(t time.Time) time.Time {
+	if l.Location != nil {
+		return t.In(l.Location)
+	}
+	return t
 }
 
 // Syslog stores messages from the listed devices until ctx ends. Syslog over
@@ -195,6 +225,9 @@ func (l *Logging) Run(ctx context.Context) {
 		if time.Since(purged) > 24*time.Hour {
 			if err := l.Store.PurgeSessions(ctx, time.Now().AddDate(0, 0, -l.Settings().Days)); err != nil {
 				slog.Warn("could not remove old sessions", "err", err)
+			}
+			if err := l.Store.PurgeSites(ctx, l.local(time.Now().AddDate(0, 0, -l.Settings().Days))); err != nil {
+				slog.Warn("could not remove old site totals", "err", err)
 			}
 			purged = time.Now()
 		}

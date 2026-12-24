@@ -18,6 +18,8 @@ Restart=always
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
+# Backups are prepared in the temporary directory.
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target

@@ -14,10 +14,14 @@ A Linux gateway that makes users sign in before they reach the internet and limi
 | Daily, weekly and monthly group quotas, top up, device limit | Built |
 | Blocking and counting with nftables | Built, passes the end-to-end test |
 | Admin screen: users, groups, online devices | Basic |
-| Speed limits per group, slow down on exhaustion | Built, passes the end-to-end test |
+| Speed limits per group and per user, slow down on exhaustion | Built, passes the end-to-end test |
 | DHCP and DNS managed from the admin screen | Built, passes the end-to-end test |
 | Approved devices that skip sign in (printers, TVs) | Built, passes the end-to-end test |
-| Individual admin accounts | Built |
+| Individual admin accounts, full, helpdesk and viewer roles | Built |
+| Live usage, reports, health, alerts, internet hours, guest vouchers | Built, not tried on a real gateway |
+| Kinds of website, overall and per user | Built |
+| Edit and delete users | Built |
+| Encrypted backups, sent off the server with rclone | Built, not tried against real services |
 | Logs: sign-ins, admin actions, DHCP, DNS, connections, syslog; search and CSV export | Built |
 | Dashboard with usage graphs, built with [Sutra UI](internal/web/static/sutra) web components | Built |
 | Switch monitoring | Not built |
@@ -49,13 +53,43 @@ For first setup, or if the LAN is down, the console also listens on the gateway 
 
 Use a dedicated Debian or Ubuntu machine. **Do not run Docker or another firewall manager on it**: their rules also filter forwarded traffic and will block signed-in users. The agent logs a warning if it sees this.
 
-1. Install the programs: `apt install nftables iproute2 dnsmasq-base conntrack`. Put the [VictoriaLogs](https://docs.victoriametrics.com/victorialogs/) binary at `/usr/local/bin/victoria-logs`; NetRation runs it itself.
+1. Install the programs: `apt install nftables iproute2 dnsmasq-base conntrack rclone`. Put the [VictoriaLogs](https://docs.victoriametrics.com/victorialogs/) binary at `/usr/local/bin/victoria-logs`; NetRation runs it itself.
 2. Copy the binary to `/usr/local/bin/netration` and create the service account: `useradd --system --no-create-home --shell /usr/sbin/nologin netration`.
 3. Put the portal's certificate and key in `/etc/netration/tls/`, owned by `root:netration`, with mode 750 on the directory and 640 on the files.
 4. Put `NETRATION_ADMIN_PASSWORD=...` (12 characters or more) in `/etc/netration/web.env`, readable by root only.
 5. Give the LAN interface a static address, edit the interface names and portal address in `deploy/*.service`, copy them to `/etc/systemd/system/` and run `systemctl enable --now netration-agent netration-web`.
 
 `test/install.sh` performs these steps on a disposable VM and checks the result across a reboot.
+
+## Backup and restore
+
+To back up daily, copy `deploy/netration-backup.service` and `.timer` to `/etc/systemd/system/` and run `systemctl enable --now netration-backup.timer`. The newest 14 copies are kept in `/var/lib/netration-backup`. To make one now: `systemctl start netration-backup`.
+
+**Create a key first**, on the Backups page. The key file downloads once; keep it off the server. From then on backups are encrypted with [age](https://age-encryption.org). Until then they are plain copies, kept on this machine only. Plain copies made earlier stay until they are pruned.
+
+### Sending backups elsewhere
+
+Install [rclone](https://rclone.org) on the gateway (`apt install rclone`). Set up the service with `rclone config` on your own computer and paste the result of `rclone config show NAME` on the Backups page. SSH (SFTP), Google Drive, Dropbox, OneDrive, S3, WebDAV and SMB are accepted. The daily backup is sent to each, the newest 30 are kept there, and failures show on the dashboard.
+
+The Backups page can also download an encrypted backup, or share it from a phone to WhatsApp, Bluetooth or another app. These two cannot be automatic.
+
+### Restoring
+
+```sh
+systemctl stop netration-web
+netration restore -key netration-backup-key.txt netration-YYYYMMDD-HHMMSS.age
+systemctl start netration-web
+```
+
+Delete the key file from the server afterwards. Everyone has to sign in again, and anything changed since the backup is lost. The replaced database is kept as `netration.db.before-restore` until the next restore. Backups do not include logs, the certificate, `/etc/netration/web.env` or your edits to the service files. On a new machine, also open the Network page and save the DHCP settings.
+
+## Editing and deleting users
+
+Click a user to rename them, move them to another group or delete them. Deleting removes the account, its devices and its usage history; log entries are kept under the old username. Block the user instead if it is temporary.
+
+## Editing and deleting groups
+
+On the Groups page you can rename a group and change how often its quotas reset. A new reset period may restart the usage counted against its users. A group can be deleted only when it has no users.
 
 ## DHCP
 
@@ -72,6 +106,37 @@ The admin screens use the Sutra UI web components, copied into the binary. Refre
 List your local networks on the Network page. Each group then has a separate quota and speed for the local network and for the internet, and can limit how many of a user's devices get internet while all of them keep local access. When the internet quota runs out, the local network keeps working.
 
 Only traffic that passes through this server is counted. A server on the same switch or Wi-Fi network as the user is reached directly and is neither counted nor limited. Put local servers on a different network, such as behind the edge router.
+
+## Admin roles
+
+On the Admins page each administrator is **Full** (everything), **Helpdesk** (adds and helps ordinary users and makes vouchers) or **Viewer** (only looks). The last two see no websites, logs, backups or alert settings, and cannot change an administrator's account.
+
+## Other admin screens
+
+- **Live:** each online device's speed since the last reading.
+- **Reports:** data used in a month by user and group, with CSV download. Kept as long as logs are.
+- **Health:** internet link (tried every minute against 1.1.1.1 and 8.8.8.8), services, disk space and backups.
+- **Alerts:** dashboard warnings by Telegram or email, without user names.
+- **Vouchers:** temporary accounts that stop working after a set time.
+- **Users:** search, filter by group and add up to 200 at a time from `username,password,group` lines. Each user's page has a timeline.
+
+## Internet hours
+
+A group can be limited to certain days and times on the Groups page. Outside them its users have no internet; the local network still works.
+
+## Websites
+
+The Websites page shows which kinds of website signed-in users looked up, for everyone and for each user, with the top domains. It needs **Log DNS lookups** on the Network page, and counts from when that is turned on.
+
+- Counts are DNS lookups, not visits, time or data. Only the domain is kept, not the pages.
+- A device using its own encrypted DNS or a VPN does not show.
+- Only well-known sites have a built-in category. Tick several domains and give them a group name, or edit the rules as text. Groups apply to past lookups too.
+- While lookups are recorded, the sign-in page tells users. Opening one user's list is logged.
+- Totals are kept as long as logs are, and are part of database backups.
+
+## Speed limit for one user
+
+Click a user and set **Internet speed limit**. It applies to internet traffic only, is shared by all of that user's devices, and takes effect within a few seconds. The group's limit still applies: the lower of the two wins, so this cannot make a user faster than their group.
 
 ## Devices
 

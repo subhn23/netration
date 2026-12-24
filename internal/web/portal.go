@@ -17,11 +17,12 @@ import (
 // portalPage is the one page users see: the sign-in form, and after it their
 // balance, usage over time, devices and password.
 type portalPage struct {
-	Title  string
-	Brand  Brand
-	Error  string
-	Done   string
-	Online bool // this device
+	RecordsSites bool // the user is told that lookups are recorded
+	Title        string
+	Brand        Brand
+	Error        string
+	Done         string
+	Online       bool // this device
 	// Console shows the Admin Console button; AskConsole its password form.
 	Console, AskConsole bool
 	// SignedIn means the visitor may manage the account: this device is
@@ -51,7 +52,8 @@ func (p portalPage) Meter(used, total uint64) float64 {
 
 func (p *Portal) show(w http.ResponseWriter, r *http.Request, code int, message string) {
 	ctx := r.Context()
-	page := portalPage{Title: "Sign in", Brand: loadBrand(ctx, p.Sessions.Store), Error: message}
+	page := portalPage{Title: "Sign in", Brand: loadBrand(ctx, p.Sessions.Store), Error: message,
+		RecordsSites: recordsSites(ctx, p.Sessions.Store)}
 	if r.Method == http.MethodGet && r.URL.Query().Get("changed") != "" {
 		page.Done = "Your password is changed. Your other devices have been signed out."
 	}
@@ -165,7 +167,7 @@ func (p *Portal) login(w http.ResponseWriter, r *http.Request) {
 	err = p.Sessions.Login(r.Context(), username, r.PostFormValue("password"), c)
 	// These outcomes all mean the password was right, so the user may see and
 	// manage the account, including when this device cannot go online.
-	if err == nil || errors.Is(err, session.ErrDeviceLimit) || errors.Is(err, session.ErrExhausted) {
+	if err == nil || errors.Is(err, session.ErrDeviceLimit) || errors.Is(err, session.ErrExhausted) || errors.Is(err, session.ErrClosed) {
 		u, lookupErr := p.Sessions.Store.UserByName(r.Context(), username)
 		if lookupErr != nil {
 			fail(w, lookupErr)
@@ -239,7 +241,8 @@ func (p *Portal) refused(w http.ResponseWriter, r *http.Request, username string
 				message += ". It starts again on " + st.Resets.Format("Monday 2 January")
 			}
 		}
-	case errors.Is(err, session.ErrCredentials), errors.Is(err, session.ErrDisabled), errors.Is(err, session.ErrDeviceBlocked):
+	case errors.Is(err, session.ErrCredentials), errors.Is(err, session.ErrDisabled), errors.Is(err, session.ErrDeviceBlocked),
+		errors.Is(err, session.ErrClosed):
 	default:
 		fail(w, err)
 		return

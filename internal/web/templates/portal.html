@@ -44,7 +44,8 @@
         To use it here, sign that device out under My devices.</span></p>
     {{end}}
     {{if .Status.Throttled}}<p class="error">{{icon "speed"}}Your internet quota is used up, so your speed is reduced.</p>{{end}}
-    {{if and .Status.HasLocal (not .Status.Internet)}}<p class="error">{{icon "alert"}}Your internet quota is used up. The local network still works.</p>{{end}}
+    {{if .Status.Closed}}<p class="warn">{{icon "clock"}}<span>The internet is not available to your group at this hour.{{if .Status.HasLocal}} The local network still works.{{end}}</span></p>
+    {{else if and .Status.HasLocal (not .Status.Internet)}}<p class="error">{{icon "alert"}}Your internet quota is used up. The local network still works.</p>{{end}}
 
     <p class="big">{{gb .Status.Remaining}} {{if .Status.HasLocal}}internet {{end}}left</p>
     <svg class="meter" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="4"/><rect class="used" width="{{.Meter .Status.Used .Status.Total}}" height="4"/></svg>
@@ -85,6 +86,7 @@
   </div>
   {{end}}
 
+  {{if .RecordsSites}}<p class="subtle">This network records the names of the websites that signed-in devices look up. Administrators can see them.</p>{{end}}
   {{with .Brand.Notice}}<p class="subtle">{{.}}</p>{{end}}
   {{with .Brand.Support}}<p class="subtle">Help: {{.}}</p>{{end}}
 </main>

@@ -30,10 +30,17 @@
     <a href="/admin/"{{if eq .Title "Dashboard"}} aria-current="page"{{end}}>{{icon "dashboard"}}Dashboard</a>
     <a href="/admin/users"{{if eq .Title "Users"}} aria-current="page"{{end}}>{{icon "users"}}Users</a>
     <a href="/admin/groups"{{if eq .Title "Groups"}} aria-current="page"{{end}}>{{icon "groups"}}Groups</a>
-    <a href="/admin/network"{{if eq .Title "Network"}} aria-current="page"{{end}}>{{icon "network"}}Network</a>
-    <a href="/admin/logs"{{if eq .Title "Logs"}} aria-current="page"{{end}}>{{icon "logs"}}Logs</a>
-    <a href="/admin/admins"{{if eq .Title "Admins"}} aria-current="page"{{end}}>{{icon "admins"}}Admins</a>
-    <a href="/admin/branding"{{if eq .Title "Branding"}} aria-current="page"{{end}}>{{icon "branding"}}Branding</a>
+    {{if .Write}}<a href="/admin/vouchers"{{if eq .Title "Vouchers"}} aria-current="page"{{end}}>{{icon "key"}}Vouchers</a>{{end}}
+    <a href="/admin/live"{{if eq .Title "Live"}} aria-current="page"{{end}}>{{icon "speed"}}Live</a>
+    <a href="/admin/reports"{{if eq .Title "Reports"}} aria-current="page"{{end}}>{{icon "chart"}}Reports</a>
+    {{if .Full}}<a href="/admin/sites"{{if eq .Title "Websites"}} aria-current="page"{{end}}>{{icon "globe"}}Websites</a>{{end}}
+    {{if .Full}}<a href="/admin/logs"{{if eq .Title "Logs"}} aria-current="page"{{end}}>{{icon "logs"}}Logs</a>{{end}}
+    {{if .Full}}<a href="/admin/network"{{if eq .Title "Network"}} aria-current="page"{{end}}>{{icon "network"}}Network</a>{{end}}
+    <a href="/admin/health"{{if eq .Title "Health"}} aria-current="page"{{end}}>{{icon "network"}}Health</a>
+    {{if .Full}}<a href="/admin/alerts"{{if eq .Title "Alerts"}} aria-current="page"{{end}}>{{icon "alert"}}Alerts</a>{{end}}
+    {{if .Full}}<a href="/admin/backups"{{if eq .Title "Backups"}} aria-current="page"{{end}}>{{icon "save"}}Backups</a>{{end}}
+    {{if .Full}}<a href="/admin/admins"{{if eq .Title "Admins"}} aria-current="page"{{end}}>{{icon "admins"}}Admins</a>{{end}}
+    {{if .Full}}<a href="/admin/branding"{{if eq .Title "Branding"}} aria-current="page"{{end}}>{{icon "branding"}}Branding</a>{{end}}
     <a class="my-account" href="/">{{icon "device"}}My account</a>
   </nav>
   <form class="account" method="post" action="/logout">{{template "theme"}}<span>Signed in as {{.Admin}}</span>

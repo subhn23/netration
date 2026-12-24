@@ -1,0 +1,22 @@
+{{template "top" .}}{{with .Data}}
+<form method="get" action="/admin/reports" class="fields">
+  <label class="field">Month <input type="month" name="month" value="{{.Month}}"></label>
+  <su-button type="submit" kind="tertiary">Show{{btnicon "today"}}</su-button>
+  <a class="button" href="/admin/reports?month={{.Month}}&amp;format=csv">Download CSV</a>
+</form>
+<p class="subtle">Figures are kept only as long as logs are. A user's group is the one they are in now.</p>
+<su-card><h2>{{icon "groups"}}By group, {{.Label}}</h2>
+  <div class="scroll"><table>
+    <tr><th>Group</th><th class="num">Download</th><th class="num">Upload</th><th class="num">Local down</th><th class="num">Local up</th></tr>
+    {{range $name, $b := .Groups}}<tr><td>{{$name}}</td><td class="num">{{size $b.Down}}</td><td class="num">{{size $b.Up}}</td><td class="num">{{size $b.LocalDown}}</td><td class="num">{{size $b.LocalUp}}</td></tr>
+    {{else}}<tr><td colspan="5" class="subtle">No data in this month.</td></tr>{{end}}
+  </table></div>
+</su-card>
+<su-card><h2>{{icon "users"}}By user, {{.Label}}</h2>
+  <div class="scroll"><table>
+    <tr><th>User</th><th>Group</th><th class="num">Download</th><th class="num">Upload</th><th class="num">Local down</th><th class="num">Local up</th></tr>
+    {{range .Users}}<tr><td>{{.Name}}</td><td>{{.Group}}</td><td class="num">{{size .Down}}</td><td class="num">{{size .Up}}</td><td class="num">{{size .LocalDown}}</td><td class="num">{{size .LocalUp}}</td></tr>
+    {{else}}<tr><td colspan="6" class="subtle">No data in this month.</td></tr>{{end}}
+  </table></div>
+</su-card>
+{{end}}{{template "bottom"}}

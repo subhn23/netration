@@ -75,6 +75,69 @@ func TestAdminThenPortal(t *testing.T) {
 			t.Errorf("%s: %d, broken or not escaped", path, w.Code)
 		}
 	}
+	speed := url.Values{"down_mbps": {"2.5"}, "up_mbps": {""}}
+	if w := request(admin, "POST", "/admin/users/2/speed", speed, signedIn); w.Code != http.StatusSeeOther {
+		t.Fatalf("set speed: %d %s", w.Code, w.Body)
+	}
+	if u, _ := st.UserByID(context.Background(), 2); u.DownKbps != 2500 || u.UpKbps != 0 {
+		t.Errorf("saved speed: %d/%d", u.DownKbps, u.UpKbps)
+	}
+	if body := request(admin, "GET", "/admin/users/2", nil, signedIn).Body.String(); !strings.Contains(body, `value="2.5"`) {
+		t.Error("user page does not show the speed limit")
+	}
+	if w := request(admin, "POST", "/admin/users/2/speed", url.Values{"down_mbps": {"fast"}}, signedIn); w.Code != http.StatusBadRequest {
+		t.Errorf("bad speed: %d", w.Code)
+	}
+	edit := url.Values{"username": {"admin"}, "group": {"1"}}
+	if w := request(admin, "POST", "/admin/users/2/edit", edit, signedIn); w.Code != http.StatusBadRequest {
+		t.Errorf("took another user's name: %d", w.Code)
+	}
+	if err := st.AddUser(context.Background(), "temp", "hash", 1); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(admin, "POST", "/admin/users/3/edit", url.Values{"username": {"meena"}, "group": {"2"}}, signedIn); w.Code != http.StatusSeeOther {
+		t.Fatalf("edit: %d %s", w.Code, w.Body)
+	}
+	if u, _ := st.UserByID(context.Background(), 3); u.Username != "meena" || u.Group.ID != 2 {
+		t.Errorf("edited user: %q in group %d", u.Username, u.Group.ID)
+	}
+	if w := request(admin, "POST", "/admin/users/1/delete", nil, signedIn); w.Code != http.StatusBadRequest {
+		t.Errorf("deleted own account: %d", w.Code)
+	}
+	if w := request(admin, "POST", "/admin/users/3/delete", nil, signedIn); w.Code != http.StatusSeeOther {
+		t.Fatalf("delete: %d %s", w.Code, w.Body)
+	}
+	if _, err := st.UserByID(context.Background(), 3); err == nil {
+		t.Error("user still there")
+	}
+	ctx := context.Background()
+	if err := st.AddGroup(ctx, store.Group{Name: "old", QuotaBytes: 1e9, Period: "daily", DeviceLimit: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(admin, "POST", "/admin/groups/3", url.Values{"name": {"staff"}}, signedIn); w.Code != http.StatusBadRequest {
+		t.Errorf("took another group's name: %d", w.Code)
+	}
+	change := url.Values{"name": {"visitors"}, "period": {"weekly"}}
+	if w := request(admin, "POST", "/admin/groups/3", change, signedIn); w.Code != http.StatusSeeOther {
+		t.Fatalf("edit group: %d %s", w.Code, w.Body)
+	}
+	all, _ := st.Groups(ctx)
+	i := slices.IndexFunc(all, func(g store.Group) bool { return g.ID == 3 })
+	if g := all[i]; g.Name != "visitors" || g.Period != "weekly" || g.QuotaBytes != 1e9 || g.DeviceLimit != 1 {
+		t.Errorf("edited group: %+v", g)
+	}
+	if body := request(admin, "GET", "/admin/groups", nil, signedIn).Body.String(); !strings.Contains(body, "Yes, delete visitors") || strings.Contains(body, "Yes, delete staff") {
+		t.Error("delete is offered for the wrong groups")
+	}
+	if w := request(admin, "POST", "/admin/groups/2/delete", nil, signedIn); w.Code != http.StatusBadRequest {
+		t.Errorf("deleted a group with users: %d", w.Code)
+	}
+	if w := request(admin, "POST", "/admin/groups/3/delete", nil, signedIn); w.Code != http.StatusSeeOther {
+		t.Fatalf("delete group: %d %s", w.Code, w.Body)
+	}
+	if left, _ := st.Groups(ctx); len(left) != 2 {
+		t.Errorf("%d groups left", len(left))
+	}
 	for _, path := range []string{"/static/app.js", "/static/app.css", "/static/sutra/src/index.js", "/static/sutra/fonts/IBMPlexSans.ttf"} {
 		if w := request(admin, "GET", path, nil, nil); w.Code != http.StatusOK {
 			t.Errorf("%s: %d", path, w.Code)

@@ -144,7 +144,25 @@ func (a *Admin) userPage(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	groups, err := a.Sessions.Store.Groups(ctx)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	history, err := a.Sessions.Store.UserSessions(ctx, u.ID, 50)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	for i := range history {
+		history[i].Started, history[i].Ended = history[i].Started.In(a.now().Location()), inZone(history[i].Ended, a.now().Location())
+	}
+	var choices [][2]string
+	for _, g := range groups {
+		choices = append(choices, [2]string{strconv.FormatInt(g.ID, 10), g.Name})
+	}
 	a.page(w, r, "user.html", "Users", map[string]any{"Status": status, "Usage": graph,
+		"GroupOptions": options(choices), "Self": who(r).id == u.ID, "History": history,
 		"List": deviceList{Devices: devices, Action: base + "/devices"}})
 }
 
@@ -187,7 +205,7 @@ func (p *Portal) owner(w http.ResponseWriter, r *http.Request) (store.User, fire
 	if err != nil {
 		return store.User{}, c, err
 	}
-	if !u.Enabled {
+	if !u.Enabled || u.Expired(p.now()) {
 		return u, c, session.ErrDisabled
 	}
 	by, err := p.Sessions.Store.BlockedBy(r.Context(), u.ID, c.MAC)
@@ -325,4 +343,12 @@ func (a *Admin) resetPassword(r *http.Request) error {
 		return errShortAdminPassword
 	}
 	return a.Sessions.SetPassword(r.Context(), userID, password, "")
+}
+
+// inZone moves t to zone, leaving an unset time unset.
+func inZone(t time.Time, zone *time.Location) time.Time {
+	if t.IsZero() {
+		return t
+	}
+	return t.In(zone)
 }

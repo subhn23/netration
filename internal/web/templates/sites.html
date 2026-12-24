@@ -1,0 +1,79 @@
+{{template "top" .}}{{with .Data}}
+{{if not .Recording}}<su-notification status="warning" heading="Not recording">Turn on <strong>Log DNS lookups</strong> on the <a href="/admin/network">Network</a> page. NetRation must be serving DHCP.</su-notification>{{end}}
+<p class="subtle">Counts are DNS lookups, not visits, time or data. Pages inside a site are not seen. A device using its own encrypted DNS or a VPN does not show here.</p>
+<div class="card-head">
+  {{if .User.ID}}<p><a href="/admin/sites?range={{.Range}}">← Everyone</a> · <strong>{{.User.Username}}</strong></p>{{end}}
+  <div class="ranges">{{range .Ranges}}<a href="/admin/sites?range={{.Key}}{{if $.Data.User.ID}}&amp;user={{$.Data.User.ID}}{{end}}"{{if eq .Key $.Data.Range}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>
+</div>
+
+{{if .Today}}<su-card><h2>{{icon "alert"}}Watched kinds looked up today</h2>
+  <div class="scroll"><table>
+    {{range .Today}}<tr><td>{{.Kind}}</td><td>{{range $i, $u := .Users}}{{if $i}}, {{end}}<a href="/admin/sites?range=today&amp;user={{$u.ID}}">{{$u.Username}}</a>{{end}}</td></tr>{{end}}
+  </table></div>
+</su-card>{{end}}
+
+<su-card><h2>{{icon "chart"}}Kinds of website</h2>
+  {{if .Kinds}}<p class="subtle">Choose a kind to list its domains.</p>
+  <div class="bars">{{range .Kinds}}<span><a href="/admin/sites?range={{$.Data.Range}}{{if $.Data.User.ID}}&amp;user={{$.Data.User.ID}}{{end}}&amp;kind={{.Name}}#domains">{{.Name}}</a></span>
+    <svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true"><rect width="{{.Width}}" height="12"/></svg>
+    <span class="value">{{.Percent}}%</span>{{end}}</div>
+  {{else}}<p class="subtle">No lookups recorded in this time.</p>{{end}}
+</su-card>
+
+{{if .Trend}}
+<su-card><h2>{{icon "today"}}Last 7 days</h2>
+  <div class="scroll"><table>
+    <tr><th>Kind</th>{{range .Days}}<th class="num">{{.}}</th>{{end}}</tr>
+    {{range .Trend}}<tr><td>{{.Name}}{{if .Watched}} <su-tag status="warning">Watched</su-tag>{{end}}</td>{{range .Counts}}<td class="num">{{.}}</td>{{end}}</tr>{{end}}
+  </table></div>
+</su-card>
+{{end}}
+
+<su-card><h2>{{icon "alert"}}Watch kinds of website</h2>
+  <p class="subtle">A ticked kind shows on the dashboard when anyone looks it up, and is sent to your <a href="/admin/alerts">alert channels</a> without names.</p>
+  <form method="post" action="/admin/sites/watch">
+    <div class="fields">{{range .GroupNames}}<label class="tick"><input type="checkbox" name="watch" value="{{.}}"{{if index $.Data.Watching .}} checked{{end}}> {{.}}</label>{{end}}</div>
+    <su-button type="submit" kind="tertiary">Save{{btnicon "save"}}</su-button>
+  </form>
+</su-card>
+
+{{if .People}}
+<su-card><h2>{{icon "users"}}By user</h2>
+  <div class="scroll"><table>
+    <tr><th>User</th><th class="num">Lookups</th><th>Mostly</th></tr>
+    {{range .People}}<tr><td><a href="{{.Link}}">{{.Name}}</a></td><td class="num">{{.Lookups}}</td>
+      <td>{{range $i, $k := .Kinds}}{{if $i}}, {{end}}{{$k.Name}} {{$k.Percent}}%{{end}}</td></tr>{{end}}
+  </table></div>
+</su-card>
+{{end}}
+
+{{if or .Domains .Kind}}
+<su-card id="domains"><h2>{{icon "globe"}}{{if .Kind}}Domains: {{.Kind}}{{else}}Top domains{{end}}</h2>
+  {{if .Kind}}<p><a href="/admin/sites?range={{.Range}}{{if .User.ID}}&amp;user={{.User.ID}}{{end}}#domains">Show all kinds</a></p>{{end}}
+  {{if .Domains}}
+  <p class="subtle">Tick domains and give them a group name. The group then shows in the figures above, for past and future lookups.</p>
+  <form method="post" action="/admin/sites/group">
+    <input type="hidden" name="range" value="{{.Range}}"><input type="hidden" name="kind" value="{{.Kind}}">
+    {{if .User.ID}}<input type="hidden" name="user" value="{{.User.ID}}">{{end}}
+    <div class="scroll"><table>
+      <tr><th><label class="tick"><input type="checkbox" class="tick-all"> All</label></th><th>Domain</th><th>Kind</th><th class="num">Lookups</th></tr>
+      {{range .Domains}}<tr><td><input type="checkbox" name="domain" value="{{.Name}}" aria-label="Select {{.Name}}"></td><td class="mono">{{.Name}}</td><td>{{.Category}}</td><td class="num">{{.Lookups}}</td></tr>{{end}}
+    </table></div>
+    <div class="fields">
+      <label class="field">Group name <input name="category" list="group-names" maxlength="40" required autocomplete="off"></label>
+      <su-button type="submit" kind="tertiary">Group selected{{btnicon "save"}}</su-button>
+    </div>
+  </form>
+  <datalist id="group-names">{{range .GroupNames}}<option value="{{.}}">{{end}}</datalist>
+  {{else}}<p class="subtle">No domains of this kind in this time.</p>{{end}}
+</su-card>
+{{end}}
+
+<su-card><h2>{{icon "save"}}Your categories</h2>
+  <p class="subtle">Only well-known sites are recognised; the rest show as Other. Add one domain and its category per line. Yours override the built-in ones and may use new names. Built in: {{.Categories}}.</p>
+  <form method="post" action="/admin/sites/categories">
+    <label class="field">Rules <textarea name="rules" rows="6" spellcheck="false" placeholder="example.com Games">{{.Rules}}</textarea></label>
+    <su-button type="submit" kind="tertiary">Save{{btnicon "save"}}</su-button>
+  </form>
+</su-card>
+{{end}}{{template "bottom"}}

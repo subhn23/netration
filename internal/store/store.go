@@ -83,6 +83,13 @@ var migrations = []string{
 	`ALTER TABLE sessions ADD COLUMN last_local_down INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE traffic ADD COLUMN local_up INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE traffic ADD COLUMN local_down INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE users ADD COLUMN down_kbps INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE users ADD COLUMN up_kbps INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE users ADD COLUMN admin_role TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE users ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE groups ADD COLUMN hours_days INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE groups ADD COLUMN hours_from INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE groups ADD COLUMN hours_to INTEGER NOT NULL DEFAULT 0`,
 }
 
 // ErrNotFound is returned when a looked-up row does not exist.
@@ -111,6 +118,8 @@ type Rules struct {
 	UpKbps        uint32
 	ExhaustAction string // Block or Throttle
 	ThrottleKbps  uint32
+
+	Hours Hours // when the internet may be used
 }
 
 // What happens when a group's quota runs out.
@@ -126,6 +135,13 @@ type User struct {
 	Enabled      bool
 	IsAdmin      bool // may use the Admin Console
 	Group        Group
+
+	// The user's own internet speed limit, on top of the group's. 0 adds none.
+	DownKbps uint32
+	UpKbps   uint32
+
+	Role    string    // of an administrator; see RoleFull
+	Expires time.Time // of a temporary account; zero for never
 }
 
 type Session struct {
@@ -159,7 +175,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if _, err := db.Exec(userDeviceSchema + loginSchema); err != nil {
+	if _, err := db.Exec(userDeviceSchema + loginSchema + siteSchema); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -180,9 +196,10 @@ func (s *Store) AddGroup(ctx context.Context, g Group) error {
 	}
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO groups (name, quota_bytes, period, device_limit, down_kbps, up_kbps, exhaust_action, throttle_kbps,
-		local_quota_bytes, local_down_kbps, local_up_kbps, internet_devices) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		local_quota_bytes, local_down_kbps, local_up_kbps, internet_devices, hours_days, hours_from, hours_to)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		g.Name, g.QuotaBytes, g.Period, g.DeviceLimit, g.DownKbps, g.UpKbps, g.ExhaustAction, g.ThrottleKbps,
-		g.LocalQuotaBytes, g.LocalDownKbps, g.LocalUpKbps, g.InternetDevices)
+		g.LocalQuotaBytes, g.LocalDownKbps, g.LocalUpKbps, g.InternetDevices, g.Hours.Days, g.Hours.From, g.Hours.To)
 	return err
 }
 
@@ -196,9 +213,11 @@ func (s *Store) SetGroupAllowance(ctx context.Context, id int64, quotaBytes uint
 func (s *Store) SetGroupRules(ctx context.Context, id int64, r Rules) error {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE groups SET down_kbps=?, up_kbps=?, exhaust_action=?, throttle_kbps=?,
-		local_quota_bytes=?, local_down_kbps=?, local_up_kbps=?, internet_devices=? WHERE id=?`,
+		local_quota_bytes=?, local_down_kbps=?, local_up_kbps=?, internet_devices=?,
+		hours_days=?, hours_from=?, hours_to=? WHERE id=?`,
 		r.DownKbps, r.UpKbps, r.ExhaustAction, r.ThrottleKbps,
-		r.LocalQuotaBytes, r.LocalDownKbps, r.LocalUpKbps, r.InternetDevices, id)
+		r.LocalQuotaBytes, r.LocalDownKbps, r.LocalUpKbps, r.InternetDevices,
+		r.Hours.Days, r.Hours.From, r.Hours.To, id)
 	if err != nil {
 		return err
 	}
@@ -211,7 +230,7 @@ func (s *Store) SetGroupRules(ctx context.Context, id int64, r Rules) error {
 func (s *Store) Groups(ctx context.Context) ([]Group, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, name, quota_bytes, period, device_limit,
 		down_kbps, up_kbps, exhaust_action, throttle_kbps,
-		local_quota_bytes, local_down_kbps, local_up_kbps, internet_devices FROM groups ORDER BY name`)
+		local_quota_bytes, local_down_kbps, local_up_kbps, internet_devices, hours_days, hours_from, hours_to FROM groups ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +240,8 @@ func (s *Store) Groups(ctx context.Context) ([]Group, error) {
 		var g Group
 		if err := rows.Scan(&g.ID, &g.Name, &g.QuotaBytes, &g.Period, &g.DeviceLimit,
 			&g.DownKbps, &g.UpKbps, &g.ExhaustAction, &g.ThrottleKbps,
-			&g.LocalQuotaBytes, &g.LocalDownKbps, &g.LocalUpKbps, &g.InternetDevices); err != nil {
+			&g.LocalQuotaBytes, &g.LocalDownKbps, &g.LocalUpKbps, &g.InternetDevices,
+			&g.Hours.Days, &g.Hours.From, &g.Hours.To); err != nil {
 			return nil, err
 		}
 		out = append(out, g)
@@ -241,18 +261,38 @@ func (s *Store) SetUserEnabled(ctx context.Context, id int64, enabled bool) erro
 	return err
 }
 
+// SetUserSpeed changes a user's own internet speed limit. 0 removes it.
+func (s *Store) SetUserSpeed(ctx context.Context, id int64, downKbps, upKbps uint32) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET down_kbps=?, up_kbps=? WHERE id=?`, downKbps, upKbps, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return errors.Join(ErrNotFound, err)
+	}
+	return nil
+}
+
 const userSelect = `SELECT u.id, u.username, u.password_hash, u.enabled, u.is_admin,
 	g.id, g.name, g.quota_bytes, g.period, g.device_limit,
 	g.down_kbps, g.up_kbps, g.exhaust_action, g.throttle_kbps,
-	g.local_quota_bytes, g.local_down_kbps, g.local_up_kbps, g.internet_devices
+	g.local_quota_bytes, g.local_down_kbps, g.local_up_kbps, g.internet_devices,
+	u.down_kbps, u.up_kbps, u.admin_role,
+	u.expires_at, g.hours_days, g.hours_from, g.hours_to
 	FROM users u JOIN groups g ON g.id = u.group_id `
 
 func scanUser(row interface{ Scan(...any) error }) (User, error) {
 	var u User
+	var expires int64
 	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Enabled, &u.IsAdmin,
 		&u.Group.ID, &u.Group.Name, &u.Group.QuotaBytes, &u.Group.Period, &u.Group.DeviceLimit,
 		&u.Group.DownKbps, &u.Group.UpKbps, &u.Group.ExhaustAction, &u.Group.ThrottleKbps,
-		&u.Group.LocalQuotaBytes, &u.Group.LocalDownKbps, &u.Group.LocalUpKbps, &u.Group.InternetDevices)
+		&u.Group.LocalQuotaBytes, &u.Group.LocalDownKbps, &u.Group.LocalUpKbps, &u.Group.InternetDevices,
+		&u.DownKbps, &u.UpKbps, &u.Role,
+		&expires, &u.Group.Hours.Days, &u.Group.Hours.From, &u.Group.Hours.To)
+	if expires != 0 {
+		u.Expires = time.Unix(expires, 0)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
 	}
@@ -432,8 +472,8 @@ func (s *Store) SetSetting(ctx context.Context, key, value string) error {
 // SetAdmin gives or takes away the administrator role. It never takes it from
 // the last administrator whose account is not blocked.
 func (s *Store) SetAdmin(ctx context.Context, userID int64, admin bool) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE users SET is_admin=? WHERE id=? AND (? OR EXISTS
-		(SELECT 1 FROM users WHERE is_admin AND enabled AND id<>?))`, admin, userID, admin, userID)
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET is_admin=?, admin_role=CASE WHEN ? THEN admin_role ELSE '' END
+		WHERE id=? AND (? OR admin_role<>'' OR `+anotherFull+`)`, admin, admin, userID, admin, userID)
 	if err != nil {
 		return err
 	}

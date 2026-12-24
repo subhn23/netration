@@ -1,0 +1,9 @@
+{{template "top" .}}{{with .Data}}
+{{range .Problems}}<su-notification status="error" heading="Attention">{{.}}</su-notification>{{end}}
+<su-card><h2>{{icon "network"}}The server</h2>
+  <div class="scroll"><table>
+    {{range .Checks}}<tr><td>{{.Name}}</td><td>{{.Value}}</td><td>{{if .Bad}}<su-tag status="error">Needs attention</su-tag>{{end}}</td></tr>{{end}}
+  </table></div>
+  <p class="subtle">The internet link is tried every minute by connecting to 1.1.1.1 or 8.8.8.8.</p>
+</su-card>
+{{end}}{{template "bottom"}}

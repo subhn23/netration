@@ -24,6 +24,7 @@ var (
 	ErrDisabled    = errors.New("your access has been blocked by the administrator")
 	ErrExhausted   = errors.New("your data quota for this period is used up")
 	ErrDeviceLimit = errors.New("you are signed in on too many devices")
+	ErrClosed      = errors.New("the internet is not available to your group at this hour")
 )
 
 // dummyHash is verified for unknown users so that response time does not
@@ -47,7 +48,8 @@ type Manager struct {
 	mu sync.Mutex
 	// shaped is the limit last applied to each session. It starts empty, so
 	// limits are applied again after a restart.
-	shaped map[int64]firewall.Limit
+	shaped   map[int64]firewall.Limit
+	readings map[int64]reading // the last reading of each session
 }
 
 func (m *Manager) now() time.Time {
@@ -73,6 +75,7 @@ type Status struct {
 	User                   store.User
 	Used, Total, Remaining uint64
 	Throttled              bool // out of quota, but allowed to continue slowly
+	Closed                 bool // outside the group's internet hours
 
 	Resets time.Time // when the quotas start afresh
 
@@ -83,7 +86,7 @@ type Status struct {
 }
 
 // Internet reports whether the user may reach the internet.
-func (s Status) Internet() bool { return s.Remaining > 0 || s.Throttled }
+func (s Status) Internet() bool { return !s.Closed && (s.Remaining > 0 || s.Throttled) }
 
 // Local reports whether the user may reach the local networks.
 func (s Status) Local() bool { return s.HasLocal && (!s.LocalExhausted || s.LocalThrottled) }
@@ -108,10 +111,11 @@ func (s Status) Blocked() bool { return !s.Internet() && !s.Local() }
 // limit is the speed limit that applies to a user in this state.
 func (s Status) limit() firewall.Limit {
 	g := s.User.Group
-	l := firewall.Limit{Class: uint32(s.User.ID), DownKbps: g.DownKbps, UpKbps: g.UpKbps,
+	l := firewall.Limit{Class: uint32(s.User.ID),
+		DownKbps: slower(g.DownKbps, s.User.DownKbps), UpKbps: slower(g.UpKbps, s.User.UpKbps),
 		LocalDownKbps: g.LocalDownKbps, LocalUpKbps: g.LocalUpKbps}
 	if s.Throttled {
-		l.DownKbps, l.UpKbps = slower(g.DownKbps, g.ThrottleKbps), slower(g.UpKbps, g.ThrottleKbps)
+		l.DownKbps, l.UpKbps = slower(l.DownKbps, g.ThrottleKbps), slower(l.UpKbps, g.ThrottleKbps)
 	}
 	if s.LocalThrottled {
 		l.LocalDownKbps = slower(g.LocalDownKbps, g.ThrottleKbps)
@@ -178,6 +182,7 @@ func (m *Manager) Status(ctx context.Context, u store.User) (Status, error) {
 	return Status{
 		User: u, Used: used, Total: u.Group.QuotaBytes + use.Bonus, Remaining: left,
 		Throttled: left == 0 && throttle,
+		Closed:    u.Group.Hours.Closed(m.now()),
 		Resets:    quota.NextReset(u.Group.Period, m.now()),
 		HasLocal:  len(networks) > 0, LocalUsed: local, LocalExhausted: over, LocalThrottled: over && throttle,
 	}, nil
@@ -217,7 +222,7 @@ func (m *Manager) Connect(ctx context.Context, userID int64, c firewall.Client) 
 	if err != nil {
 		return err
 	}
-	if !u.Enabled {
+	if !u.Enabled || u.Expired(m.now()) {
 		return ErrDisabled
 	}
 	by, err := m.Store.BlockedBy(ctx, u.ID, c.MAC)
@@ -232,6 +237,9 @@ func (m *Manager) Connect(ctx context.Context, userID int64, c firewall.Client) 
 		return err
 	}
 	if st.Blocked() {
+		if st.Closed {
+			return ErrClosed
+		}
 		return ErrExhausted
 	}
 
@@ -413,7 +421,7 @@ func (m *Manager) signInDevices(ctx context.Context, approved map[string]int64, 
 			errs = append(errs, err)
 			continue
 		}
-		if !taken && by == "" && u.Enabled && !st.Blocked() && devices < u.Group.DeviceLimit {
+		if !taken && by == "" && u.Enabled && !u.Expired(m.now()) && !st.Blocked() && devices < u.Group.DeviceLimit {
 			errs = append(errs, m.start(ctx, c, st))
 		}
 	}
@@ -474,6 +482,16 @@ func (m *Manager) SetEnabled(ctx context.Context, userID int64, enabled bool) er
 	return nil
 }
 
+// DeleteUser disconnects a user and removes their account.
+func (m *Manager) DeleteUser(ctx context.Context, userID int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.endUser(ctx, userID, "account deleted", func(store.Session) bool { return true }); err != nil {
+		return err
+	}
+	return m.Store.DeleteUser(ctx, userID)
+}
+
 // TopUp adds bonus data to the user's current period.
 func (m *Manager) TopUp(ctx context.Context, userID int64, bytes uint64) error {
 	u, err := m.Store.UserByID(ctx, userID)
@@ -505,6 +523,7 @@ func (m *Manager) account(ctx context.Context, s store.Session, c firewall.Count
 	if used != (store.Bytes{}) {
 		s.LastSeen = m.now()
 	}
+	m.measure(s.ID, used)
 	return s, m.Store.Account(ctx, s, quota.PeriodStart(u.Group.Period, m.now()), used)
 }
 
@@ -525,6 +544,7 @@ func (m *Manager) end(ctx context.Context, s store.Session, reason string) error
 		return err
 	}
 	delete(m.shaped, s.ID)
+	delete(m.readings, s.ID)
 	if err := m.Store.SeenDevice(ctx, s.UserID, s.MAC, "", m.now()); err != nil {
 		return err
 	}
@@ -656,6 +676,10 @@ func (m *Manager) Tick(ctx context.Context) error {
 			reason = "device blocked"
 		case !u.Enabled:
 			reason = "blocked by admin"
+		case u.Expired(m.now()):
+			reason = "account expired"
+		case st.Blocked() && st.Closed:
+			reason = "outside internet hours"
 		case st.Blocked():
 			reason = "quota exhausted"
 		case auto && leasesKnown && !leased[firewall.Client{MAC: s.MAC, IP: s.IP}]:

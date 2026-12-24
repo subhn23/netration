@@ -1,0 +1,16 @@
+[Unit]
+Description=NetRation database backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=netration
+Group=netration
+StateDirectory=netration netration-backup
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/netration backup -dir /var/lib/netration-backup -keep 14
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

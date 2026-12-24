@@ -2,9 +2,14 @@
 <p class="subtle">Speeds are in Mbps and shared by all of a user's devices. An empty speed or local quota means unlimited.</p>
 {{if not .HasLocal}}<p class="subtle">The local network limits take effect once you list your local networks on the <a href="/admin/network">Network</a> page. Until then, everything counts as internet.</p>{{end}}
 {{range .Groups}}
-<su-card>
+<su-card{{if not $.Data.Full}} inert{{end}}>
   <div class="card-head"><h2>{{icon "speed"}}{{.Name}}</h2><span class="subtle">{{size .QuotaBytes}} internet, {{.Period}} · {{.DeviceLimit}} device(s) per user</span></div>
   <form method="post" action="/admin/groups/{{.ID}}">
+    <div class="fields">
+      <su-text-field label="Name" name="name" value="{{.Name}}" required></su-text-field>
+      <nr-select label="Quotas reset every" name="period" value="{{.Period}}" options='[{"value":"daily","label":"Day"},{"value":"weekly","label":"Week"},{"value":"monthly","label":"Month"}]'></nr-select>
+    </div>
+    <p class="subtle">Changing the reset period may restart the usage counted against this group's users.</p>
     <h3>Internet</h3>
     <div class="fields">
       <su-text-field class="narrow" label="Quota (GB)" name="quota_gb" value="{{gbvalue .QuotaBytes}}"></su-text-field>
@@ -19,6 +24,13 @@
       <su-text-field class="narrow" label="Upload" name="local_up_mbps" value="{{mbps .LocalUpKbps}}"></su-text-field>
       <su-text-field label="Devices signed in" name="devices" value="{{.DeviceLimit}}" helper="All can use local"></su-text-field>
     </div>
+    <h3>Internet hours</h3>
+    <p class="subtle">Tick no day for no limit. A start later than the end runs overnight. The local network is not affected.</p>
+    <div class="fields">
+      {{$hours := .Hours}}{{range $i, $day := week}}<label class="tick"><input type="checkbox" name="day" value="{{$i}}"{{if $hours.HasDay $i}} checked{{end}}> {{$day}}</label>{{end}}
+      <label class="field">From <input type="time" name="hours_from" value="{{clock .Hours.From}}"></label>
+      <label class="field">To <input type="time" name="hours_to" value="{{clock .Hours.To}}"></label>
+    </div>
     <h3>When a quota runs out</h3>
     <div class="fields">
       <nr-select label="Action" name="action" value="{{.ExhaustAction}}" options='[{"value":"block","label":"Block"},{"value":"throttle","label":"Slow down"}]'></nr-select>
@@ -26,8 +38,17 @@
       <su-button type="submit" kind="tertiary">Save{{btnicon "save"}}</su-button>
     </div>
   </form>
+  {{with index $.Data.Members .ID}}<p class="subtle">{{.}} user(s). A group can be deleted once it has none.</p>
+  {{else}}
+  <details class="confirm"><summary>{{icon "trash"}}Delete this group…</summary>
+    <form method="post" action="/admin/groups/{{.ID}}/delete">
+      <p>{{.Name}} has no users. Its settings are removed for good.</p>
+      <button class="action bad">Yes, delete {{.Name}}</button></form>
+  </details>
+  {{end}}
 </su-card>
 {{end}}
+{{if .Full}}
 <su-card><h2>{{icon "plus"}}Add a group</h2>
   <form method="post" action="/admin/groups">
     <div class="fields">
@@ -48,6 +69,13 @@
       <su-text-field class="narrow" label="Upload" name="local_up_mbps"></su-text-field>
       <su-text-field label="Devices signed in" name="devices" value="2" required></su-text-field>
     </div>
+    <h3>Internet hours</h3>
+    <p class="subtle">Tick no day for no limit.</p>
+    <div class="fields">
+      {{range $i, $day := week}}<label class="tick"><input type="checkbox" name="day" value="{{$i}}"> {{$day}}</label>{{end}}
+      <label class="field">From <input type="time" name="hours_from"></label>
+      <label class="field">To <input type="time" name="hours_to"></label>
+    </div>
     <h3>When a quota runs out</h3>
     <div class="fields">
       <nr-select label="Action" name="action" value="block" options='[{"value":"block","label":"Block"},{"value":"throttle","label":"Slow down"}]'></nr-select>
@@ -56,4 +84,5 @@
     </div>
   </form>
 </su-card>
+{{end}}
 {{end}}{{template "bottom"}}

@@ -197,6 +197,17 @@ func (a *Admin) alerts(ctx context.Context) []string {
 	if a.Logs != nil {
 		out = append(out, a.Logs.problems()...)
 	}
+	out = append(out, a.healthProblems()...)
+	return append(out, a.backupProblems(ctx)...)
+}
+
+// visibleAlerts are the dashboard warnings for this administrator.
+func (a *Admin) visibleAlerts(r *http.Request) []string {
+	out := a.alerts(r.Context())
+	// What people browse is for full administrators only.
+	if who(r).role == store.RoleFull {
+		out = append(out, a.watchAlerts(r.Context())...)
+	}
 	return out
 }
 
@@ -323,5 +334,5 @@ func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request) {
 		"Scope": scope, "HasLocal": len(local) > 0,
 		"Devices": len(sessions), "Online": len(online), "Users": len(users),
 		"Top": top, "Groups": barRows(byGroup, 8),
-		"Watch": watch, "Recent": recent, "Alerts": a.alerts(ctx)})
+		"Watch": watch, "Recent": recent, "Alerts": a.visibleAlerts(r)})
 }

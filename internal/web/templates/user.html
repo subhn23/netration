@@ -5,9 +5,35 @@
     <span class="subtle">{{.Status.User.Group.Name}}{{if not .Status.User.Enabled}} · <span class="chip bad">User blocked</span>{{end}}</span></div>
   <p>Internet: {{size .Status.Used}} used, {{size .Status.Remaining}} left.{{if .Status.HasLocal}} Local network: {{size .Status.LocalUsed}} used.{{end}}</p>
 </su-card>
+{{if .Full}}<p><a href="/admin/sites?user={{.Status.User.ID}}">Websites this user has looked up →</a></p>{{end}}
+{{if .Write}}
+<su-card><h2>{{icon "users"}}Edit user</h2>
+  <p class="subtle">A new group's limits apply within a few seconds. If its quotas reset on a different cycle, the usage counted against them may start again.</p>
+  <form method="post" action="/admin/users/{{.Status.User.ID}}/edit" class="fields">
+    <su-text-field label="Username" name="username" value="{{.Status.User.Username}}" required></su-text-field>
+    <nr-select label="Group" name="group" value="{{.Status.User.Group.ID}}" options="{{.GroupOptions}}" required></nr-select>
+    <su-button type="submit" kind="tertiary">Save{{btnicon "save"}}</su-button>
+  </form>
+</su-card>
+<su-card><h2>{{icon "speed"}}Internet speed limit</h2>
+  <p class="subtle">In Mbps, shared by all of this user's devices. Empty adds no limit of their own. The group's limit still applies, and the lower of the two wins.
+    {{with .Status.User.Group}}Group {{.Name}}: download {{with mbps .DownKbps}}{{.}} Mbps{{else}}unlimited{{end}}, upload {{with mbps .UpKbps}}{{.}} Mbps{{else}}unlimited{{end}}.{{end}}</p>
+  <form method="post" action="/admin/users/{{.Status.User.ID}}/speed" class="fields">
+    <su-text-field class="narrow" label="Download" name="down_mbps" value="{{mbps .Status.User.DownKbps}}"></su-text-field>
+    <su-text-field class="narrow" label="Upload" name="up_mbps" value="{{mbps .Status.User.UpKbps}}"></su-text-field>
+    <su-button type="submit" kind="tertiary">Save{{btnicon "save"}}</su-button>
+  </form>
+</su-card>
 <su-card><div id="usage"><h2>{{icon "chart"}}{{if eq .Usage.Scope "local"}}Local network{{else}}Internet{{end}} use</h2>
   {{template "usage" .Usage}}
 </div></su-card>
+<su-card><h2>{{icon "clock"}}Timeline</h2>
+  <div class="scroll"><table>
+    <tr><th>Online from</th><th>Until</th><th>Why it ended</th><th>IP address</th><th>MAC address</th></tr>
+    {{range .History}}<tr><td>{{.Started.Format "02 Jan 15:04"}}</td><td>{{if .Ended.IsZero}}Online now{{else}}{{.Ended.Format "02 Jan 15:04"}}{{end}}</td><td>{{.Reason}}</td><td class="mono">{{.IP}}</td><td class="mono">{{.MAC}}</td></tr>
+    {{else}}<tr><td colspan="5" class="subtle">This user has not been online.</td></tr>{{end}}
+  </table></div>
+</su-card>
 <su-card><h2>{{icon "device"}}Devices that have used this account</h2>
   <p class="subtle">Operating system and type are what the device's browser reported at sign-in. Phones can use a different private MAC address on each network.</p>
   {{template "devicelist" .List}}
@@ -19,4 +45,15 @@
     <su-button type="submit" kind="tertiary">Reset password{{btnicon "key"}}</su-button>
   </form>
 </su-card>
+{{end}}
+{{if and .Full (not .Self)}}
+<su-card><h2>{{icon "trash"}}Delete user</h2>
+  <p class="subtle">To stop someone temporarily, block them on the Users page instead.</p>
+  <details class="confirm"><summary>{{icon "trash"}}Delete this user…</summary>
+    <form method="post" action="/admin/users/{{.Status.User.ID}}/delete">
+      <p>{{.Status.User.Username}} will go offline. The account, its devices and its usage history are removed for good, and dashboard totals no longer include them. Log entries are kept.</p>
+      <button class="action bad">Yes, delete {{.Status.User.Username}}</button></form>
+  </details>
+</su-card>
+{{end}}
 {{end}}{{template "bottom"}}

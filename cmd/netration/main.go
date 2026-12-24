@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 	_ "time/tzdata"
 
 	"netration/internal/agent"
+	"netration/internal/backup"
 	"netration/internal/dhcp"
 	"netration/internal/events"
 	"netration/internal/firewall"
@@ -34,6 +37,8 @@ const usage = `usage: netration <command> [flags]
 
   agent   apply the firewall and serve commands (needs root)
   web     run the portal, admin screen and quota engine
+  backup  copy the database to a new file (safe while running)
+  restore replace the database with a backup (stop netration-web first)
 
 Run "netration <command> -h" for flags.`
 
@@ -50,6 +55,10 @@ func main() {
 		err = runAgent(ctx, os.Args[2:])
 	case "web":
 		err = runWeb(ctx, os.Args[2:])
+	case "backup":
+		err = runBackup(ctx, os.Args[2:])
+	case "restore":
+		err = runRestore(ctx, os.Args[2:])
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
@@ -58,6 +67,125 @@ func main() {
 		slog.Error("netration stopped", "err", err)
 		os.Exit(1)
 	}
+}
+
+const defaultDB = "/var/lib/netration/netration.db"
+
+func runBackup(ctx context.Context, args []string) error {
+	f := flag.NewFlagSet("backup", flag.ExitOnError)
+	db := f.String("db", defaultDB, "database file")
+	dir := f.String("dir", ".", "directory for the backup")
+	keep := f.Int("keep", 0, "delete all but this many of the newest backups in -dir (0 keeps all)")
+	f.Parse(args)
+	// Opening a missing database would create it.
+	if _, err := os.Stat(*db); err != nil {
+		return err
+	}
+	st, err := store.Open(*db)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	runner := &backup.Runner{Store: st, DB: *db}
+	public, err := runner.PublicKey(ctx)
+	if err != nil {
+		return err
+	}
+	// Until there is a key, backups are plain copies that stay on this machine.
+	ext := ".db"
+	if public != "" {
+		ext = ".age"
+	}
+	out := filepath.Join(*dir, backup.Name(time.Now(), ext))
+	if public == "" {
+		err = store.Backup(ctx, *db, out)
+	} else {
+		err = writeEncrypted(ctx, *db, public, out)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Println(out)
+	if err := prune(*dir, *keep); err != nil {
+		return err
+	}
+	if public == "" {
+		return nil
+	}
+	return runner.Upload(ctx, out)
+}
+
+func writeEncrypted(ctx context.Context, db, public, out string) error {
+	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(backup.Encrypt(ctx, db, public, f), f.Close()); err != nil {
+		os.Remove(out)
+		return err
+	}
+	return nil
+}
+
+// prune deletes all but the newest keep backups in dir. 0 keeps all.
+func prune(dir string, keep int) error {
+	if keep < 1 {
+		return nil
+	}
+	old, err := filepath.Glob(filepath.Join(dir, "netration-????????-??????.*"))
+	if err != nil {
+		return err
+	}
+	old = slices.DeleteFunc(old, func(name string) bool {
+		ext := filepath.Ext(name)
+		return ext != ".db" && ext != ".age"
+	})
+	slices.Sort(old) // the names sort by date
+	for ; len(old) > keep; old = old[1:] {
+		if err := os.Remove(old[0]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runRestore(ctx context.Context, args []string) error {
+	f := flag.NewFlagSet("restore", flag.ExitOnError)
+	db := f.String("db", defaultDB, "database file to replace")
+	key := f.String("key", "", "key file, for an encrypted backup")
+	f.Parse(args)
+	if f.NArg() != 1 {
+		return errors.New("usage: netration restore [-db file] [-key key-file] backup-file")
+	}
+	from := f.Arg(0)
+	encrypted, err := backup.Encrypted(from)
+	if err != nil {
+		return err
+	}
+	if encrypted {
+		if *key == "" {
+			return errors.New("this backup is encrypted: give the key file with -key")
+		}
+		dir, err := os.MkdirTemp("", "netration-restore-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		plain := filepath.Join(dir, "backup.db")
+		if err := backup.Decrypt(from, *key, plain); err != nil {
+			return err
+		}
+		from = plain
+	}
+	kept, err := store.Restore(ctx, from, *db)
+	if err != nil {
+		return err
+	}
+	fmt.Println("restored; everyone has to sign in again")
+	if kept != "" {
+		fmt.Println("the previous database is at", kept)
+	}
+	return nil
 }
 
 func port(addr string) (int, error) {
@@ -206,7 +334,7 @@ func findMAC(r io.Reader, device, ip string) (string, error) {
 
 func runWeb(ctx context.Context, args []string) error {
 	f := flag.NewFlagSet("web", flag.ExitOnError)
-	db := f.String("db", "/var/lib/netration/netration.db", "database file")
+	db := f.String("db", defaultDB, "database file")
 	socket := f.String("socket", "/run/netration/agent.sock", "agent control socket")
 	lan := f.String("lan", "lan0", "interface facing users")
 	url := f.String("url", "", "public address of the portal, such as https://portal.example.org:8443")
@@ -253,12 +381,13 @@ func runWeb(ctx context.Context, args []string) error {
 	portal := &web.Portal{Sessions: sessions, URL: strings.TrimRight(*url, "/"), MACFor: arpLookup("/proc/net/arp", *lan)}
 	vl := &logs.Server{Binary: *logServer, Dir: *logDir, Listen: *logAddr}
 	logging := &web.Logging{Store: st, Shipper: &logs.Shipper{Store: logs.Client{URL: "http://" + *logAddr}},
-		Server: vl, Events: client.Events}
+		Server: vl, Events: client.Events, Location: location}
 	if err := logging.Load(ctx); err != nil {
 		return err
 	}
 	sessions.Record, portal.Record = logging.Record, logging.Record
-	admin := &web.Admin{Sessions: sessions, DHCP: client, PortalURL: portal.URL, Logs: logging}
+	admin := &web.Admin{Sessions: sessions, DHCP: client, PortalURL: portal.URL, Logs: logging,
+		Backup: &backup.Runner{Store: st, DB: *db}, DataDir: filepath.Dir(*db)}
 	// The password is only used to create the first account.
 	if err := admin.Bootstrap(ctx, os.Getenv("NETRATION_ADMIN_PASSWORD")); err != nil {
 		return err
@@ -296,6 +425,8 @@ func runWeb(ctx context.Context, args []string) error {
 		}
 		start(func(ctx context.Context) { logging.Syslog(ctx, conn) })
 	}
+
+	start(admin.Watch)
 
 	ticked := make(chan struct{})
 	go func() {

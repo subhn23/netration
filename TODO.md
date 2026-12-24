@@ -20,9 +20,15 @@
 
 ## Next: admin
 
-- [ ] Add users in bulk from a CSV file
-- [ ] Search and filter the user list
-- [ ] Edit a user: change group, delete
+- [x] Add users in bulk from a CSV file
+- [x] Search and filter the user list
+- [ ] Block websites by category (see docs/ROADMAP.md)
+- [x] Edit a user: rename, change group, delete
+- [x] Speed limit for one user
+- [x] Back up and restore the database
+- [x] Encrypt backups and copy them off the server
+- [ ] Try each backup destination against the real service
+- [x] Delete or rename a group, change its reset period
 
 ## Later
 

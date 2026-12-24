@@ -1,0 +1,10 @@
+{{template "top" .}}{{with .Data}}
+<p class="subtle">Speeds since the last reading, a few seconds ago. This page reloads by itself. All users together: {{.Down}} down, {{.Up}} up.</p>
+<su-card><h2>{{icon "speed"}}Who is using the network</h2>
+  <div class="scroll"><table>
+    <tr><th>User</th><th class="num">Download</th><th class="num">Upload</th><th class="num">Local down</th><th class="num">Local up</th><th>IP address</th><th>MAC address</th></tr>
+    {{range .Rows}}<tr><td><a href="/admin/users/{{.UserID}}">{{.Name}}</a></td><td class="num">{{.Down}}</td><td class="num">{{.Up}}</td><td class="num">{{.LocalDown}}</td><td class="num">{{.LocalUp}}</td><td class="mono">{{.IP}}</td><td class="mono">{{.MAC}}</td></tr>
+    {{else}}<tr><td colspan="7" class="subtle">Nobody is online.</td></tr>{{end}}
+  </table></div>
+</su-card>
+{{end}}{{template "bottom"}}

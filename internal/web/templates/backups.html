@@ -1,0 +1,57 @@
+{{template "top" .}}{{with .Data}}
+<su-card><h2>{{icon "key"}}Encryption key</h2>
+  <p class="subtle">Backups are encrypted before they leave the server. The server keeps only the public half of the key, so it cannot read them, and neither can anyone who takes it.</p>
+  {{if .PublicKey}}<p>A key is in use. Public key: <span class="mono">{{.PublicKey}}</span></p>
+  {{else}}<p>No key yet. Nothing is sent anywhere until you create one.</p>{{end}}
+  <p><strong>The key file downloads once, when you create it.</strong> Keep it somewhere safe, away from this server. If you lose it, the backups cannot be read.</p>
+  <form method="post" action="/admin/backups/key" class="fields">
+    <su-text-field label="Your password" name="current_password" type="password" required></su-text-field>
+    {{if .PublicKey}}<label class="tick"><input type="checkbox" name="replace" value="on" required> Replace the key. Older backups still need the old one.</label>{{end}}
+    <su-button type="submit" kind="tertiary">{{if .PublicKey}}Replace key{{else}}Create and download key{{end}}{{btnicon "key"}}</su-button>
+  </form>
+</su-card>
+
+{{if .PublicKey}}
+<su-card><h2>{{icon "save"}}Send a copy yourself</h2>
+  <p class="subtle">Download an encrypted backup, or on a phone share it to WhatsApp, Bluetooth, email or any other app.</p>
+  <form method="post" action="/admin/backups/download" class="fields">
+    <su-button type="submit" kind="tertiary">Download backup{{btnicon "save"}}</su-button>
+    <button type="button" class="action share-backup" hidden>Share…</button>
+  </form>
+</su-card>
+{{end}}
+
+<su-card><h2>{{icon "network"}}Automatic destinations</h2>
+  <p class="subtle">The daily backup is sent to each of these. The newest 30 are kept at each.</p>
+  <div class="scroll"><table>
+    <tr><th>Name</th><th>Type</th><th>Folder</th><th>Last success</th><th>Last problem</th></tr>
+    {{range .Destinations}}
+    <tr><td>{{.Name}}</td><td>{{.Type}}</td><td class="mono">{{.Folder}}</td>
+      <td>{{if .Succeeded.IsZero}}Never{{else}}{{.Succeeded.Local.Format "02 Jan 15:04"}}{{end}}</td><td>{{.Error}}</td></tr>
+    {{else}}<tr><td colspan="5" class="subtle">None yet.</td></tr>{{end}}
+  </table></div>
+  {{if .Uploading}}<p role="status">A backup is being sent. Reload the page to see the result.</p>
+  {{else if and .PublicKey .Destinations}}
+  <form method="post" action="/admin/backups/run"><su-button type="submit" kind="tertiary">Back up now{{btnicon "save"}}</su-button></form>
+  {{end}}
+  {{if .Destinations}}
+  <details class="confirm"><summary>{{icon "trash"}}Remove a destination…</summary>
+    <form method="post" action="/admin/backups/destinations/remove">
+      <label class="field">Name <input name="name" required autocomplete="off"></label>
+      <label class="field">Your password <input name="current_password" type="password" autocomplete="current-password" required></label>
+      <button class="action bad">Remove</button></form>
+  </details>
+  {{end}}
+</su-card>
+
+<su-card><h2>{{icon "plus"}}Add or change destinations</h2>
+  <p>On your own computer, run <span class="mono">rclone config</span> and set up the service. Then run <span class="mono">rclone config show NAME</span> and paste the result here. This works for SSH (sftp), Google Drive, Dropbox, OneDrive, Amazon S3, WebDAV and Windows shares (smb).</p>
+  <p class="subtle">You may add a <span class="mono">folder =</span> line. SFTP also needs <span class="mono">host_key =</span> followed by the server's key type and key, as printed by <span class="mono">ssh-keyscan</span>, and <span class="mono">pass</span> or <span class="mono">key_pem</span> rather than a key file. A name already listed is replaced. What you save is not shown again.</p>
+  <form method="post" action="/admin/backups/destinations">
+    <label class="field">Configuration
+      <textarea name="config" rows="10" required spellcheck="false" autocomplete="off" placeholder="[office]&#10;type = sftp&#10;host = 192.168.1.20&#10;user = backup&#10;pass = …&#10;host_key = ssh-ed25519 AAAA…"></textarea></label>
+    <label class="field">Your password <input name="current_password" type="password" autocomplete="current-password" required></label>
+    <su-button type="submit">Save destinations{{btnicon "save"}}</su-button>
+  </form>
+</su-card>
+{{end}}{{template "bottom"}}

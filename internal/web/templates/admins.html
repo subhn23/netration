@@ -1,9 +1,11 @@
 {{template "top" .}}{{with .Data}}
 <su-card><h2>{{icon "admins"}}Administrators</h2>
-  <p class="subtle">Administrators are users who also see the Admin Console button. Give each person their own account, so that changes and log searches can be traced to them.</p>
+  <p class="subtle">Administrators are users who also see the Admin Console button. Give each person their own account, so that changes and log searches can be traced to them. <strong>Full</strong> may do everything. <strong>Helpdesk</strong> adds and helps ordinary users. <strong>Viewer</strong> only looks. Neither of the last two sees websites, logs or backups.</p>
   <div class="scroll"><table>
-    <tr><th>Username</th><th>Group</th><th></th></tr>
-    {{range .Admins}}<tr><td><a href="/admin/users/{{.ID}}">{{.Username}}</a></td><td>{{.Group.Name}}</td><td><div class="row-actions">
+    <tr><th>Username</th><th>Group</th><th>Role</th><th></th></tr>
+    {{range .Admins}}<tr><td><a href="/admin/users/{{.ID}}">{{.Username}}</a></td><td>{{.Group.Name}}</td><td>{{if eq .ID $.Data.Me}}Full{{else}}<form method="post" action="/admin/admins/{{.ID}}/role" class="choose">
+      <select name="role" aria-label="Role of {{.Username}}"><option value="full"{{if eq .Role ""}} selected{{end}}>Full</option><option value="helpdesk"{{if eq .Role "helpdesk"}} selected{{end}}>Helpdesk</option><option value="viewer"{{if eq .Role "viewer"}} selected{{end}}>Viewer</option></select>
+      <su-button type="submit" kind="ghost">Set{{btnicon "check"}}</su-button></form>{{end}}</td><td><div class="row-actions">
       {{if eq .ID $.Data.Me}}<su-tag status="info">You</su-tag>{{else}}<form method="post" action="/admin/admins/{{.ID}}/delete"><su-button type="submit" kind="ghost">Remove role{{btnicon "trash"}}</su-button></form>{{end}}
     </div></td></tr>{{end}}
   </table></div>
@@ -14,6 +16,7 @@
     <su-text-field label="Username" name="username" required></su-text-field>
     <su-text-field label="Password (12 or more)" name="password" type="password" required></su-text-field>
     <nr-select label="Group, for a new user" name="group" options="{{$.Data.GroupOptions}}"></nr-select>
+    <nr-select label="Role" name="role" value="full" options='[{"value":"full","label":"Full"},{"value":"helpdesk","label":"Helpdesk"},{"value":"viewer","label":"Viewer"}]'></nr-select>
     <su-button type="submit">Add admin{{btnicon "plus"}}</su-button>
   </form>
 </su-card>
