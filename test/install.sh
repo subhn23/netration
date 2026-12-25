@@ -69,6 +69,8 @@ printf '%s\n%s\n%s\n' "\$ip" "\$dns" "\$opt114" >$T/lease
 SH
     chmod +x "$T/testnet.sh" "$T/udhcpc.sh"
     echo "nameserver 10.20.0.1" >/etc/netns/nr-client/resolv.conf
+    # Where systemd-resolved is in nsswitch.conf it answers for the host, not this client.
+    echo "hosts: files dns" >/etc/netns/nr-client/nsswitch.conf
 
     cat >/etc/systemd/system/nr-testnet.service <<UNIT
 [Unit]

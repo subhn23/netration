@@ -1,0 +1,72 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+            victorialogs_sha256: 6b6dd5d6a19ea0402d1919a5326061b17203612b6d393574c4458920d179a69f
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            victorialogs_sha256: 1d710c5b883408179bc849cfa9e34438de7655ed5e9760b1171aa050f7c8eb3e
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: "0"
+      VICTORIALOGS_VERSION: v1.56.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Unit tests, vet and build
+        run: |
+          go vet ./...
+          go test ./...
+          go build -o "$RUNNER_TEMP/netration" ./cmd/netration
+
+      - name: Install the programs the tests need
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nftables iproute2 curl python3 dnsmasq-base udhcpc conntrack openssl
+          sudo modprobe -a sch_htb sch_fq_codel ||
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+
+      - name: Download VictoriaLogs
+        env:
+          ARCH: ${{ matrix.arch }}
+          SHA256: ${{ matrix.victorialogs_sha256 }}
+        run: |
+          cd "$RUNNER_TEMP"
+          file="victoria-logs-linux-$ARCH-$VICTORIALOGS_VERSION.tar.gz"
+          curl -fsSL -o "$file" \
+            "https://github.com/VictoriaMetrics/VictoriaLogs/releases/download/$VICTORIALOGS_VERSION/$file"
+          echo "$SHA256  $file" | sha256sum -c
+          tar -xzf "$file" victoria-logs-prod
+
+      # Docker's rules drop forwarded traffic, as the README warns.
+      - name: Stop Docker and open the forward chain
+        run: |
+          sudo systemctl stop docker.socket docker.service
+          sudo iptables -P FORWARD ACCEPT
+          sudo iptables -F FORWARD
+
+      - name: End-to-end test
+        run: sudo test/e2e.sh "$RUNNER_TEMP/netration" "$RUNNER_TEMP/victoria-logs-prod"
+
+      # Setup only: the reboot and verify steps need a machine that can restart.
+      - name: Install test (setup)
+        run: sudo NETRATION_DISPOSABLE=1 test/install.sh setup "$RUNNER_TEMP/netration" "$RUNNER_TEMP/victoria-logs-prod"
