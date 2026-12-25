@@ -167,7 +167,7 @@ verify() {
     wait_for online || die "the signed-in device was not restored"
     nft list map inet netration mark_down | grep -q 10.20.0 || die "the speed limit was not restored"
     pass "session and speed limit survive the reboot"
-    admin http://127.0.0.1:9090/admin/users | grep -q asha || die "users were lost"
+    page=$(admin http://127.0.0.1:9090/admin/users) && grep -q asha <<<"$page" || die "users were lost"
     wait_for logged 'type=auth' 'signed in' || die "logs were lost in the reboot"
     pass "logs survive the reboot"
     portal -o /dev/null -X POST https://portal.example.org:8443/logout

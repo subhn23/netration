@@ -48,3 +48,4 @@
 - [ ] Check how fast logs fill the disk
 - [x] Put the project under git
 - [ ] Check the NetRation name against trademark registers
+- [ ] Speed-limited users are charged about 10% extra on short downloads (seen in `test/e2e.sh`)

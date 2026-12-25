@@ -15,6 +15,9 @@ ExecStart=/usr/local/bin/netration web -lan lan0 \
     -cert /etc/netration/tls/fullchain.pem \
     -key /etc/netration/tls/privkey.pem
 Restart=always
+# Signal only NetRation on stop. It stops the log server itself; a second signal
+# from systemd would kill that before it saves the newest entries.
+KillMode=mixed
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
