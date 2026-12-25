@@ -6,6 +6,28 @@ A Linux gateway that makes users sign in before they reach the internet and limi
 
 **Status: early development. Do not deploy it on a live network yet.** The unit, end-to-end and install tests (systemd, HTTPS with a private certificate, DHCP, reboot) pass in ARM64 virtual machines running Ubuntu 24.04 (kernel 6.8) and Debian 13 (kernel 6.12). On GitHub's x86-64 and ARM64 virtual machines (Ubuntu 24.04), the unit and end-to-end tests and install setup, without the reboot check, also pass. Other distributions, real phones, access points, a publicly trusted certificate, physical hardware and load have not been tested.
 
+## Screenshots
+
+Taken from the local demo (`go run ./test/demo`). All data is made up.
+
+**Admin dashboard**
+
+<img src="docs/screenshots/dashboard.png" width="800" alt="Admin dashboard">
+
+**Monthly usage report**
+
+<img src="docs/screenshots/reports.png" width="800" alt="Monthly usage report">
+
+**Website categories**
+
+<img src="docs/screenshots/websites.png" width="800" alt="Website categories">
+
+<p>
+  <img src="docs/screenshots/portal-phone.png" width="260" alt="A user’s own page on a phone">
+</p>
+
+<sub>A user’s own page on a phone</sub>
+
 ## What exists
 
 | Area | State |
