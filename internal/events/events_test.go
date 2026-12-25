@@ -8,19 +8,23 @@ import (
 )
 
 func TestParseConnection(t *testing.T) {
-	lan := netip.MustParsePrefix("10.20.0.1/22")
+	lans := []netip.Prefix{netip.MustParsePrefix("10.20.0.1/22"), netip.MustParsePrefix("10.30.0.1/24")}
 	line := "    [NEW] tcp      6 120 SYN_SENT src=10.20.0.2 dst=192.0.2.2 sport=40000 dport=443 [UNREPLIED] src=192.0.2.2 dst=192.0.2.1 sport=443 dport=40000"
-	e, ok := ParseConnection(line, lan, time.Now())
+	e, ok := ParseConnection(line, lans, time.Now())
 	if !ok || e.IP != "10.20.0.2" || e.Dst != "192.0.2.2" || e.Port != "443" || e.Msg != "tcp to 192.0.2.2:443" {
 		t.Fatalf("%v %+v", ok, e)
 	}
+	if e, ok := ParseConnection("[NEW] tcp 6 src=10.30.0.9 dst=192.0.2.2 sport=5 dport=80", lans, time.Now()); !ok || e.IP != "10.30.0.9" {
+		t.Errorf("second network: %v %+v", ok, e)
+	}
 	for _, other := range []string{
+		"[NEW] tcp 6 src=10.20.0.2 dst=10.30.0.9 sport=5 dport=443",           // between client networks
 		"[NEW] udp 17 30 src=10.20.0.2 dst=10.20.0.1 sport=5 dport=53",        // to the gateway
 		"[NEW] udp 17 30 src=10.20.0.2 dst=255.255.255.255 sport=68 dport=67", // broadcast
 		"[NEW] tcp 6 src=192.168.5.15 dst=1.1.1.1 sport=5 dport=443",          // not a client
 		"garbage",
 	} {
-		if _, ok := ParseConnection(other, lan, time.Now()); ok {
+		if _, ok := ParseConnection(other, lans, time.Now()); ok {
 			t.Errorf("kept %q", other)
 		}
 	}

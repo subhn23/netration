@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -108,7 +109,9 @@ func Normalize(c Client) (Client, error) {
 
 // Config describes the gateway's interfaces and local ports.
 type Config struct {
-	LAN, WAN   string
+	LANs       []string // the client networks
+	WAN        string
+	NoNAT      bool  // the edge router does NAT and routes the client networks back
 	PortalPort int   // plain HTTP port that unsigned clients are redirected to
 	LANPorts   []int // other TCP ports on the gateway that clients may reach
 	SyslogPort int   // UDP port for device syslog; 0 to keep it closed
@@ -116,11 +119,47 @@ type Config struct {
 
 var ifaceName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,15}$`)
 
+// shareDevice is where downloads are shaped when there are several client
+// networks, so that a user's devices on all of them share one limit.
+const shareDevice = "nr-ifb"
+
+// downDevice is the interface that carries the download classes.
+func (c Config) downDevice() string {
+	if len(c.LANs) == 1 {
+		return c.LANs[0]
+	}
+	return shareDevice
+}
+
+func (c Config) validateInterfaces() error {
+	seen := map[string]bool{c.WAN: true, shareDevice: true}
+	if !ifaceName.MatchString(c.WAN) || c.WAN == shareDevice || len(c.LANs) == 0 {
+		return fmt.Errorf("invalid interfaces LAN=%q WAN=%q", c.LANs, c.WAN)
+	}
+	for _, lan := range c.LANs {
+		if !ifaceName.MatchString(lan) || seen[lan] {
+			return fmt.Errorf("invalid interfaces LAN=%q WAN=%q", c.LANs, c.WAN)
+		}
+		seen[lan] = true
+	}
+	return nil
+}
+
+// match is the nft expression for any of the interfaces, whose names have
+// been validated.
+func match(names []string) string {
+	if len(names) == 1 {
+		return `"` + names[0] + `"`
+	}
+	return `{ "` + strings.Join(names, `", "`) + `" }`
+}
+
 // Ruleset returns the nft script that replaces the netration table.
 func Ruleset(c Config) (string, error) {
-	if !ifaceName.MatchString(c.LAN) || !ifaceName.MatchString(c.WAN) || c.LAN == c.WAN {
-		return "", fmt.Errorf("invalid interfaces LAN=%q WAN=%q", c.LAN, c.WAN)
+	if err := c.validateInterfaces(); err != nil {
+		return "", err
 	}
+	lan := match(c.LANs)
 	ports := []string{"53"}
 	for _, p := range append([]int{c.PortalPort}, c.LANPorts...) {
 		if p < 1 || p > 65535 {
@@ -133,7 +172,7 @@ func Ruleset(c Config) (string, error) {
 		return "", fmt.Errorf("invalid port %d", c.SyslogPort)
 	} else if c.SyslogPort > 0 {
 		// Switches and access points are on the LAN; the edge router is on the WAN.
-		syslogLAN = fmt.Sprintf("iifname %q udp dport %d accept", c.LAN, c.SyslogPort)
+		syslogLAN = fmt.Sprintf("iifname %s udp dport %d accept", lan, c.SyslogPort)
 		syslogWAN = fmt.Sprintf("iifname %q udp dport %d accept", c.WAN, c.SyslogPort)
 	}
 	var filterSets, filterDNS, filterTLS string
@@ -141,12 +180,26 @@ func Ruleset(c Config) (string, error) {
 		filterSets += fmt.Sprintf("\tset filter%d { type ipv4_addr; }\n", n)
 		// Every DNS request goes there, whichever server the device asked.
 		for _, proto := range []string{"udp", "tcp"} {
-			filterDNS += fmt.Sprintf("\t\tiifname %q ip saddr @filter%d %s dport 53 redirect to :%d\n", c.LAN, n, proto, FilterPort+n)
+			filterDNS += fmt.Sprintf("\t\tiifname %s ip saddr @filter%d %s dport 53 redirect to :%d\n", lan, n, proto, FilterPort+n)
 		}
 		// Encrypted DNS over TLS would go round it.
-		filterTLS += fmt.Sprintf("\t\tiifname %q ip saddr @filter%d meta l4proto { tcp, udp } th dport 853 reject\n", c.LAN, n)
+		filterTLS += fmt.Sprintf("\t\tiifname %s ip saddr @filter%d meta l4proto { tcp, udp } th dport 853 reject\n", lan, n)
 	}
 	filterPorts := fmt.Sprintf("%d-%d", FilterPort+1, FilterPort+MaxFilters)
+	// With several client networks, a source address must belong to the
+	// network it arrives from, or one network could use another's sessions.
+	var antiSpoof string
+	if len(c.LANs) > 1 {
+		antiSpoof = fmt.Sprintf("\t\tiifname %s fib saddr . iif oif missing drop\n", lan)
+	}
+	var nat string
+	if !c.NoNAT {
+		nat = fmt.Sprintf(`	chain postrouting {
+		type nat hook postrouting priority srcnat;
+		oifname "%s" masquerade
+	}
+`, c.WAN)
+	}
 	return fmt.Sprintf(`table inet netration
 delete table inet netration
 table inet netration {
@@ -162,41 +215,37 @@ table inet netration {
 
 	chain prerouting {
 		type nat hook prerouting priority dstnat;
-%[8]s		iifname "%[1]s" ip daddr @local_nets ether saddr . ip saddr @local_up accept
-		iifname "%[1]s" ether saddr . ip saddr != @auth_up tcp dport 80 redirect to :%[3]d
-		iifname "%[1]s" fib daddr type local tcp dport 80 redirect to :%[3]d
+%[8]s		iifname %[1]s ip daddr @local_nets ether saddr . ip saddr @local_up accept
+		iifname %[1]s ether saddr . ip saddr != @auth_up tcp dport 80 redirect to :%[3]d
+		iifname %[1]s fib daddr type local tcp dport 80 redirect to :%[3]d
 	}
 	chain input {
 		type filter hook input priority filter; policy accept;
-		iifname "%[1]s" udp dport { 53, 67 } accept
-		iifname "%[1]s" meta l4proto { tcp, udp } th dport %[10]s accept
+		iifname %[1]s udp dport { 53, 67 } accept
+		iifname %[1]s meta l4proto { tcp, udp } th dport %[10]s accept
 		%[5]s
 		%[6]s
-		iifname "%[1]s" tcp dport { %[4]s } accept
-		iifname "%[1]s" icmp type echo-request accept
-		iifname "%[1]s" drop
+		iifname %[1]s tcp dport { %[4]s } accept
+		iifname %[1]s icmp type echo-request accept
+		iifname %[1]s drop
 		iifname "%[2]s" ct state established,related accept
 		iifname "%[2]s" drop
 	}
 	chain forward {
 		type filter hook forward priority filter; policy drop;
-%[9]s		iifname "%[1]s" oifname "%[2]s" ip daddr != @local_nets meta mark set ether saddr . ip saddr map @mark_up
-		iifname "%[2]s" oifname "%[1]s" ip saddr != @local_nets meta mark set ip daddr map @mark_down
-		iifname "%[1]s" oifname "%[2]s" ip daddr @local_nets meta mark set ether saddr . ip saddr map @local_mark_up
-		iifname "%[2]s" oifname "%[1]s" ip saddr @local_nets meta mark set ip daddr map @local_mark_down
-		iifname "%[1]s" oifname "%[2]s" ip daddr @local_nets ether saddr . ip saddr @local_up accept
-		iifname "%[1]s" oifname "%[2]s" ip daddr != @local_nets ether saddr . ip saddr @auth_up accept
-		iifname "%[2]s" oifname "%[1]s" ct state established,related ip saddr @local_nets ip daddr @local_down accept
-		iifname "%[2]s" oifname "%[1]s" ct state established,related ip saddr != @local_nets ip daddr @auth_down accept
-		iifname "%[1]s" reject with icmpx type admin-prohibited
+%[11]s%[9]s		iifname %[1]s oifname "%[2]s" ip daddr != @local_nets meta mark set ether saddr . ip saddr map @mark_up
+		iifname "%[2]s" oifname %[1]s ip saddr != @local_nets meta mark set ip daddr map @mark_down
+		iifname %[1]s oifname "%[2]s" ip daddr @local_nets meta mark set ether saddr . ip saddr map @local_mark_up
+		iifname "%[2]s" oifname %[1]s ip saddr @local_nets meta mark set ip daddr map @local_mark_down
+		iifname %[1]s oifname "%[2]s" ip daddr @local_nets ether saddr . ip saddr @local_up accept
+		iifname %[1]s oifname "%[2]s" ip daddr != @local_nets ether saddr . ip saddr @auth_up accept
+		iifname "%[2]s" oifname %[1]s ct state established,related ip saddr @local_nets ip daddr @local_down accept
+		iifname "%[2]s" oifname %[1]s ct state established,related ip saddr != @local_nets ip daddr @auth_down accept
+		iifname %[1]s reject with icmpx type admin-prohibited
 	}
-	chain postrouting {
-		type nat hook postrouting priority srcnat;
-		oifname "%[2]s" masquerade
-	}
-}
-`, c.LAN, c.WAN, c.PortalPort, strings.Join(ports, ", "), syslogLAN, syslogWAN,
-		filterSets, filterDNS, filterTLS, filterPorts), nil
+%[12]s}
+`, lan, c.WAN, c.PortalPort, strings.Join(ports, ", "), syslogLAN, syslogWAN,
+		filterSets, filterDNS, filterTLS, filterPorts, antiSpoof, nat), nil
 }
 
 // NFT implements Firewall with the nft and tc commands. It needs CAP_NET_ADMIN.
@@ -226,12 +275,46 @@ func (n NFT) Apply(ctx context.Context) error {
 	if _, err := run(ctx, script, "-f", "-"); err != nil {
 		return err
 	}
-	for _, dev := range []string{n.Config.LAN, n.Config.WAN} {
-		// An earlier run's shaper cannot be replaced once it has classes, so
-		// delete it. This fails harmlessly when there is none.
+	return n.resetShapers(ctx)
+}
+
+// resetShapers gives the download and upload devices empty HTB trees. With
+// several client networks, what leaves each of them passes through shareDevice.
+func (n NFT) resetShapers(ctx context.Context) error {
+	lans, down := n.Config.LANs, n.Config.downDevice()
+	// Remove an earlier run's setup, which may have had a different number of
+	// networks. These fail harmlessly when there is nothing to delete. The
+	// shared device itself stays: deleting it would cut off any interface
+	// still redirecting to it.
+	for _, lan := range lans {
+		command(ctx, "tc", "", "qdisc", "del", "dev", lan, "root")
+		command(ctx, "tc", "", "qdisc", "del", "dev", lan, "clsact")
+	}
+	if down == shareDevice {
+		_, addErr := command(ctx, "ip", "", "link", "add", shareDevice, "type", "ifb") // fails if it exists
+		// The queue length also bounds the unshaped traffic.
+		if _, err := command(ctx, "ip", "", "link", "set", shareDevice, "txqueuelen", "1000", "up"); err != nil {
+			return errors.Join(addErr, err)
+		}
+	}
+	for _, dev := range []string{down, n.Config.WAN} {
+		// A shaper cannot be replaced once it has classes, so delete it.
 		command(ctx, "tc", "", "qdisc", "del", "dev", dev, "root")
 		// Traffic with no class (default 0) is sent unshaped.
 		if _, err := command(ctx, "tc", "", "qdisc", "add", "dev", dev, "root", "handle", "1:", "htb", "default", "0"); err != nil {
+			return err
+		}
+	}
+	if down != shareDevice {
+		return nil
+	}
+	for _, lan := range lans {
+		if _, err := command(ctx, "tc", "", "qdisc", "add", "dev", lan, "clsact"); err != nil {
+			return err
+		}
+		// The packet keeps its mark, and returns to lan once shaped.
+		if _, err := command(ctx, "tc", "", "filter", "add", "dev", lan, "egress", "protocol", "ip",
+			"matchall", "action", "mirred", "egress", "redirect", "dev", shareDevice); err != nil {
 			return err
 		}
 	}
@@ -262,9 +345,9 @@ func (n NFT) Shape(ctx context.Context, c Client, l Limit) error {
 		dev, set, key string
 		class, kbps   uint32
 	}{
-		{n.Config.LAN, "mark_down", c.IP, l.Class, l.DownKbps},
+		{n.Config.downDevice(), "mark_down", c.IP, l.Class, l.DownKbps},
 		{n.Config.WAN, "mark_up", up, l.Class, l.UpKbps},
-		{n.Config.LAN, "local_mark_down", c.IP, l.Class | localClass, l.LocalDownKbps},
+		{n.Config.downDevice(), "local_mark_down", c.IP, l.Class | localClass, l.LocalDownKbps},
 		{n.Config.WAN, "local_mark_up", up, l.Class | localClass, l.LocalUpKbps},
 	} {
 		script += fmt.Sprintf("destroy element inet netration %s { %s }\n", d.set, d.key)

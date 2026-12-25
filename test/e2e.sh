@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# End-to-end test of the real firewall using three network namespaces:
+# End-to-end test of the real firewall using network namespaces:
 #
-#   nr-client (10.20.0.2) --\\
-#                            nr-gw (NetRation) -- nr-inet (192.0.2.2, and 198.51.100.2 as a local server)
-#   nr-printer (DHCP) -------//
+#   nr-client (10.20.0.2) ---- lan0 --------\\
+#   nr-printer (DHCP) -------- lan0 ---------\\
+#   nr-vlan (DHCP) ----------- lan0.20 ------- nr-gw (NetRation) -- nr-inet (192.0.2.2, and 198.51.100.2 as a local server)
+#   nr-client2 (DHCP) -------- lan1 ---------//
 #
+# The first part runs with the one client network lan0, the last with all three.
 # Run as root on a disposable Linux machine or VM:
 #   sudo test/e2e.sh /path/to/netration /path/to/victoria-logs
 # Needs: ip, nft, tc, curl, python3, dnsmasq, udhcpc, conntrack.
@@ -19,7 +21,7 @@ done
 
 WORK=$(mktemp -d)
 chmod 755 "$WORK" # dnsmasq drops privileges and reads its files here
-NAMESPACES="nr-client nr-printer nr-gw nr-inet"
+NAMESPACES="nr-client nr-printer nr-client2 nr-vlan nr-gw nr-inet"
 for ns in $NAMESPACES; do
     ip netns list | grep -qw "$ns" && { echo "namespace $ns already exists" >&2; exit 1; }
 done
@@ -63,6 +65,19 @@ ip -n nr-gw link set lan0 up
 ip -n nr-gw link set wan0 up
 ip -n nr-inet link set eth0 up
 ip -n nr-client route add default via 10.20.0.1
+# A second client network on its own interface, and a third as VLAN 20 on lan0.
+ip -n nr-client2 link add eth0 type veth peer name lan1 netns nr-gw
+ip -n nr-vlan link add eth0 type veth peer name port3 netns nr-gw
+ip -n nr-gw link set port3 master lan0 up
+ip -n nr-gw link add link lan0 name lan0.20 type vlan id 20
+ip -n nr-vlan link add link eth0 name eth0.20 type vlan id 20
+ip -n nr-gw addr add 10.30.0.1/24 dev lan1
+ip -n nr-gw addr add 10.40.0.1/24 dev lan0.20
+ip -n nr-gw link set lan1 up
+ip -n nr-gw link set lan0.20 up
+ip -n nr-client2 link set eth0 up
+ip -n nr-vlan link set eth0 up
+ip -n nr-vlan link set eth0.20 up
 # A second network behind the WAN interface, which the test declares local.
 ip -n nr-inet addr add 198.51.100.2/24 dev eth0
 ip -n nr-gw route add 198.51.100.0/24 via 192.0.2.2
@@ -88,13 +103,21 @@ head -c 3000000 /dev/zero >"$WORK/site/small"
 ip netns exec nr-inet python3 -I "$WORK/server.py" "$WORK/site" >"$WORK/inet.log" 2>&1 &
 PIDS+=($!)
 
-ip netns exec nr-gw "$BIN" agent -socket "$WORK/agent.sock" -state-dir "$WORK/agent" >>"$WORK/agent.log" 2>&1 &
-AGENT=$!
-PIDS+=($AGENT)
+AGENT_FLAGS=()
+start_agent() {
+    ip netns exec nr-gw "$BIN" agent -socket "$WORK/agent.sock" -state-dir "$WORK/agent" "${AGENT_FLAGS[@]}" >>"$WORK/agent.log" 2>&1 &
+    AGENT=$!
+    PIDS+=($AGENT)
+}
+start_web() {
+    ip netns exec nr-gw "$BIN" web -socket "$WORK/agent.sock" -db "$WORK/db" -url http://10.20.0.1:8443 \
+        -log-server "$LOGSERVER" -log-dir "$WORK/logs" -insecure-http -interval 1s "$@" >>"$WORK/web.log" 2>&1 &
+    WEB=$!
+    PIDS+=($WEB)
+}
+start_agent
 export NETRATION_ADMIN_PASSWORD=e2e-admin-password
-ip netns exec nr-gw "$BIN" web -socket "$WORK/agent.sock" -db "$WORK/db" -url http://10.20.0.1:8443 \
-    -log-server "$LOGSERVER" -log-dir "$WORK/logs" -insecure-http -interval 1s >"$WORK/web.log" 2>&1 &
-PIDS+=($!)
+start_web
 
 admin() { gw curl -fsS -b "$WORK/cookies" -c "$WORK/cookies" "$@"; }
 for _ in $(seq 50); do admin http://127.0.0.1:9090/login >/dev/null 2>&1 && break; sleep 0.2; done
@@ -173,11 +196,6 @@ stop_agent() {
     wait "$AGENT" 2>/dev/null || true
     kill -0 "$AGENT" 2>/dev/null && die "the agent did not stop"
     return 0
-}
-start_agent() {
-    ip netns exec nr-gw "$BIN" agent -socket "$WORK/agent.sock" -state-dir "$WORK/agent" >>"$WORK/agent.log" 2>&1 &
-    AGENT=$!
-    PIDS+=($AGENT)
 }
 stop_agent
 online || die "the rules were lost when the agent stopped"
@@ -420,5 +438,208 @@ expect '0 10.20.0.1' "netration.lan" 10.20.0.1 netration.lan
 [ "$(client curl -s --max-time 3 -o /dev/null -w '%{redirect_url}' --resolve netration.lan:80:10.20.0.1 http://netration.lan/)" = \
     http://10.20.0.1:8443/ ] || die "netration.lan does not lead a signed-in device to the portal"
 pass "netration.lan opens the sign-in page"
+
+# Several client networks. The same database and DHCP settings carry over.
+client curl -fsS -o /dev/null -X POST http://10.20.0.1:8443/logout
+stop_agent
+kill "$WEB"
+wait "$WEB" 2>/dev/null || true
+AGENT_FLAGS=(-lan lan0,lan1,lan0.20)
+start_agent
+sleep 1
+start_web -lan lan0,lan1,lan0.20
+for _ in $(seq 50); do admin http://127.0.0.1:9090/login >/dev/null 2>&1 && break; sleep 0.2; done
+admin -o /dev/null -d username=admin -d password="$NETRATION_ADMIN_PASSWORD" http://127.0.0.1:9090/login
+page=$(admin http://127.0.0.1:9090/admin/network)
+grep -q 'value="10.20.0.50"' <<<"$page" || die "the existing range was lost"
+grep -q 'First address (lan0.20, 10.40.0.1/24)' <<<"$page" || die "the VLAN has no range fields"
+
+save_ranges() {
+    admin -o /dev/null -d enabled=on -d log_queries=on -d lease_hours=1 \
+        -d range_start=10.20.0.50 -d range_end=10.20.0.60 "$@" http://127.0.0.1:9090/admin/dhcp
+}
+save_ranges -d range_start=10.20.1.50 -d range_end=10.20.1.60 2>/dev/null && die "two ranges on one network were accepted"
+save_ranges -d range_start=10.30.0.50 -d range_end=10.30.0.60 -d range_start=10.40.0.50 -d range_end=10.40.0.60
+
+c2() { ip netns exec nr-client2 "$@"; }
+vl() { ip netns exec nr-vlan "$@"; }
+lease_on() {
+    ip netns exec "$1" env LEASE_OUT="$WORK/router-$1" udhcpc -i "$2" -n -q -f -t 5 -T 1 -s "$WORK/udhcpc.sh" >>"$WORK/udhcpc.log" 2>&1
+}
+address() { ip -n "$1" -4 -o addr show "$2" | awk '{print $4}' | cut -d/ -f1; }
+lease_on nr-client2 eth0 || die "no DHCP lease on the second network"
+lease_on nr-vlan eth0.20 || die "no DHCP lease on the VLAN"
+[[ $(address nr-client2 eth0) == 10.30.0.* && $(cat "$WORK/router-nr-client2") == 10.30.0.1 ]] || die "wrong lease on lan1"
+[[ $(address nr-vlan eth0.20) == 10.40.0.* && $(cat "$WORK/router-nr-vlan") == 10.40.0.1 ]] || die "wrong lease on the VLAN"
+pass "each network gets addresses from its own range, with its own gateway"
+got=$(vl python3 -I "$WORK/lookup.py" 10.40.0.1 netration.lan)
+[ "$got" = '0 10.20.0.1' ] || die "DNS on the VLAN: $got"
+pass "DNS is served on the VLAN"
+
+c2_online() { c2 curl -fsS --max-time 3 -o /dev/null http://192.0.2.2:8000/ 2>/dev/null; }
+vl_online() { vl curl -fsS --max-time 3 -o /dev/null http://192.0.2.2:8000/ 2>/dev/null; }
+online && die "unsigned client is online on lan0"
+c2_online && die "unsigned client is online on lan1"
+vl_online && die "unsigned client is online on the VLAN"
+for ns in nr-client2 nr-vlan; do
+    location=$(ip netns exec "$ns" curl -s --max-time 3 -o /dev/null -w '%{redirect_url}' http://192.0.2.2/)
+    [ "$location" = http://10.20.0.1:8443/ ] || die "no portal redirect in $ns (got '$location')"
+done
+pass "unsigned clients are blocked and redirected on every network"
+
+group() {
+    admin -o /dev/null -d name="$1" -d period=daily "${@:2}" http://127.0.0.1:9090/admin/groups
+    sql "SELECT id FROM groups WHERE name = '$1'"
+}
+user() { admin -o /dev/null -d username="$1" -d password=e2e-user-password -d group="$2" http://127.0.0.1:9090/admin/users; }
+login_in() { ip netns exec "$1" curl -fsS -o /dev/null -d username="$2" -d password=e2e-user-password http://10.20.0.1:8443/login; }
+logout_in() { ip netns exec "$1" curl -fsS -o /dev/null -X POST http://10.20.0.1:8443/logout; }
+used_by() { sql "SELECT coalesce(sum(bytes_up + bytes_down), 0) FROM usage JOIN users ON users.id = user_id WHERE username = '$1'"; }
+
+user deva "$(group multi -d quota_gb=1 -d devices=3 -d down_mbps=8 -d up_mbps=4)"
+login_in nr-vlan deva
+vl_online || die "not online on the VLAN after signing in"
+c2_online && die "signing in on the VLAN put lan1 online"
+online && die "signing in on the VLAN put lan0 online"
+vl curl -fsS --max-time 20 -o /dev/null http://192.0.2.2:8000/small
+sleep 3
+used=$(used_by deva)
+[ "$used" -ge 3000000 ] && [ "$used" -le 3300000 ] || die "counted $used bytes on the VLAN for a 3000000 byte download"
+pass "counted $used bytes on the VLAN for a 3000000 byte download"
+login_in nr-client2 deva
+login_in nr-client deva
+c2_online && online || die "not online on lan1 and lan0 after signing in"
+pass "one user can be online on every network"
+
+speed_in() { ip netns exec "$1" curl -fsS --max-time 40 -o /dev/null -w '%{speed_download}' http://192.0.2.2:8000/small | cut -d. -f1; }
+upload_in() { ip netns exec "$1" curl -fsS --max-time 40 -o /dev/null -w '%{speed_upload}' -H 'Expect:' --data-binary "@$WORK/site/small" http://192.0.2.2:8000/ | cut -d. -f1; }
+# together COMMAND NS NS runs both at once and prints the sum of their speeds.
+together() {
+    "$1" "$2" >"$WORK/speed1" &
+    local first=$!
+    "$1" "$3" >"$WORK/speed2"
+    wait "$first"
+    echo $(($(cat "$WORK/speed1") + $(cat "$WORK/speed2")))
+}
+for ns in nr-client nr-client2 nr-vlan; do
+    between "$(speed_in $ns)" 800000 1100000 "download in $ns limited to 8 Mbps"
+done
+between "$(together speed_in nr-client nr-client2)" 800000 1150000 "lan0 and lan1 together share the 8 Mbps download limit"
+between "$(together speed_in nr-client2 nr-vlan)" 800000 1150000 "lan1 and the VLAN together share the 8 Mbps download limit"
+between "$(together upload_in nr-client2 nr-vlan)" 400000 600000 "lan1 and the VLAN together share the 4 Mbps upload limit"
+
+# Client networks cannot reach each other, signed in or not.
+for ns in nr-client nr-client2 nr-vlan; do
+    ip netns exec "$ns" python3 -I -m http.server 8000 --directory "$WORK/site" >"$WORK/$ns.log" 2>&1 &
+    PIDS+=($!)
+done
+sleep 1
+C2=$(address nr-client2 eth0)
+VL=$(address nr-vlan eth0.20)
+peer() { ip netns exec "$1" curl -fsS --max-time 2 -o /dev/null "http://$2:8000/small" 2>/dev/null; }
+peer nr-client2 "$C2" || die "the test server on lan1 is not up"
+isolated() {
+    peer nr-client "$C2" && die "lan0 reached lan1 ($1)"
+    peer nr-client "$VL" && die "lan0 reached the VLAN ($1)"
+    peer nr-client2 10.20.0.2 && die "lan1 reached lan0 ($1)"
+    peer nr-vlan "$C2" && die "the VLAN reached lan1 ($1)"
+    pass "client networks cannot reach each other ($1)"
+}
+isolated "signed in"
+
+# An address of one network used on another is dropped.
+ip netns exec nr-inet python3 -I -c 'import socket,sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(("", 9999))
+while True:
+    data, peer = s.recvfrom(100)
+    print(data.decode(), flush=True)' >"$WORK/udp.log" 2>&1 &
+PIDS+=($!)
+sleep 1
+udp='import socket,sys; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind((sys.argv[1], 0)); s.sendto(sys.argv[2].encode(), ("192.0.2.2", 9999))'
+c2mac=$(c2 cat /sys/class/net/eth0/address)
+c2 ip link set eth0 address "$(vl cat /sys/class/net/eth0.20/address)"
+c2 ip addr add "$VL/32" dev eth0
+c2 python3 -I -c "$udp" "$VL" spoofed
+vl python3 -I -c "$udp" "$VL" genuine
+sleep 1
+grep -q genuine "$WORK/udp.log" || die "the signed-in VLAN device cannot send"
+grep -q spoofed "$WORK/udp.log" && die "lan1 used a session of the VLAN"
+pass "a session cannot be used from another network"
+c2 ip addr del "$VL/32" dev eth0
+c2 ip link set eth0 address "$c2mac"
+
+stop_agent
+start_agent
+sleep 4
+c2_online && vl_online && online || die "sessions not restored on every network"
+between "$(together speed_in nr-client2 nr-vlan)" 800000 1150000 "shared limit restored after an agent restart"
+for ns in nr-client nr-client2 nr-vlan; do logout_in $ns; done
+sleep 2
+c2_online && die "lan1 is online after signing out"
+isolated "signed out"
+
+user quin "$(group shared -d quota_gb=0.005 -d devices=2)"
+login_in nr-client2 quin
+login_in nr-vlan quin
+speed_in nr-client2 >/dev/null
+sleep 3
+c2_online && vl_online || die "cut off before the quota ran out"
+speed_in nr-vlan >/dev/null || true
+sleep 3
+c2_online && die "lan1 is online after the shared quota ran out"
+vl_online && die "the VLAN is online after the shared quota ran out"
+pass "devices on two networks draw from one quota"
+
+user vera "$(group vlanfilter -d quota_gb=1 -d devices=1 -d block=Gambling)"
+login_in nr-vlan vera
+sleep 3
+for server in 10.40.0.1 192.0.2.2; do
+    got=$(vl python3 -I "$WORK/lookup.py" $server bet365.com)
+    [ "$got" = "$refused" ] || die "blocked domain on the VLAN, asked of $server: $got"
+done
+got=$(vl python3 -I "$WORK/lookup.py" 10.40.0.1 wikipedia.org)
+[ "$got" = "$answered" ] || die "allowed domain on the VLAN: $got"
+sleep 4
+has "$(export_logs 'type=conn&user=deva')" ",conn,deva,,$VL," || die "no connection record for the VLAN"
+has "$(export_logs type=dns)" ',dns,vera,.*bet365.com' || die "lookups on the VLAN are not recorded"
+pass "websites are blocked and logs recorded on the VLAN"
+logout_in nr-vlan
+
+# NAT off: the edge router, here nr-inet, routes the client networks back.
+login_in nr-client2 deva
+c2 curl -fsS -o /dev/null "http://192.0.2.2:8000/small?with-nat"
+grep -q '^192.0.2.1 .*small?with-nat' "$WORK/inet.log" || die "the client address was not hidden with NAT on"
+stop_agent
+AGENT_FLAGS+=(-nat=false)
+for net in 10.20.0.0/22 10.30.0.0/24 10.40.0.0/24; do ip -n nr-inet route add $net via 192.0.2.1; done
+start_agent
+sleep 4
+c2 curl -fsS --max-time 10 -o /dev/null "http://192.0.2.2:8000/small?routed" || die "offline with NAT off"
+grep -q "^$C2 .*small?routed" "$WORK/inet.log" || die "the client address was changed with NAT off"
+pass "with NAT off the client keeps its address"
+online && die "unsigned client is online with NAT off"
+vl_online && die "unsigned VLAN client is online with NAT off"
+ip netns exec nr-inet curl -fsS --max-time 3 -o /dev/null "http://$C2:8000/small" 2>/dev/null &&
+    die "the internet side opened a connection to a client"
+before=$(used_by deva)
+between "$(speed_in nr-client2)" 800000 1100000 "download limited to 8 Mbps with NAT off"
+between "$(upload_in nr-client2)" 400000 600000 "upload limited to 4 Mbps with NAT off"
+sleep 3
+used=$(($(used_by deva) - before))
+[ "$used" -ge 6000000 ] && [ "$used" -le 6600000 ] || die "counted $used bytes for 6000000 with NAT off"
+pass "with NAT off, unsigned clients stay blocked and traffic is counted"
+logout_in nr-client2
+
+# Back to one network: nothing is left over from the shared shaper.
+stop_agent
+AGENT_FLAGS=()
+start_agent
+sleep 2
+login_in nr-client deva
+between "$(speed_in nr-client)" 800000 1100000 "download limited after going back to one network"
+gw tc qdisc show dev lan0 | grep -q clsact && die "lan0 still redirects to the shared device"
+c2_online && die "a network that was removed still has access"
+pass "going back to one client network works"
 
 echo "all checks passed"

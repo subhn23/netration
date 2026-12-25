@@ -198,8 +198,9 @@ func port(addr string) (int, error) {
 
 func runAgent(ctx context.Context, args []string) error {
 	f := flag.NewFlagSet("agent", flag.ExitOnError)
-	lan := f.String("lan", "lan0", "interface facing users")
+	lan := f.String("lan", "lan0", "interfaces facing users, separated by commas (VLAN interfaces too)")
 	wan := f.String("wan", "wan0", "interface facing the internet")
+	nat := f.Bool("nat", true, "hide client addresses behind the WAN address; -nat=false needs routes to the client networks on the edge router")
 	socket := f.String("socket", "/run/netration/agent.sock", "control socket")
 	socketGroup := f.Int("socket-gid", -1, "group allowed to use the socket (the web process's group)")
 	redirect := f.String("redirect", ":8080", "the web process's -redirect address")
@@ -208,7 +209,7 @@ func runAgent(ctx context.Context, args []string) error {
 	syslogAddr := f.String("syslog", ":5514", "the web process's -syslog address")
 	f.Parse(args)
 
-	cfg := firewall.Config{LAN: *lan, WAN: *wan}
+	cfg := firewall.Config{LANs: interfaces(*lan), WAN: *wan, NoNAT: !*nat}
 	var err error
 	if cfg.PortalPort, err = port(*redirect); err != nil {
 		return err
@@ -257,14 +258,14 @@ func runAgent(ctx context.Context, args []string) error {
 		return err
 	}
 	buffer := &events.Buffer{}
-	supervisor := &dhcp.Supervisor{LAN: *lan, Dir: *stateDir, Log: buffer.LineWriter(os.Stderr)}
-	go buffer.WatchConnections(ctx, supervisor.Gateway)
+	supervisor := &dhcp.Supervisor{LANs: cfg.LANs, Dir: *stateDir, Log: buffer.LineWriter(os.Stderr)}
+	go buffer.WatchConnections(ctx, supervisor.Subnets)
 	supervised := make(chan struct{})
 	go func() {
 		defer close(supervised)
 		supervisor.Run(ctx)
 	}()
-	slog.Info("agent ready", "lan", *lan, "wan", *wan, "socket", *socket)
+	slog.Info("agent ready", "lan", *lan, "wan", *wan, "nat", *nat, "socket", *socket)
 	err = serve(ctx, server{agent.Handler(nft, supervisor, buffer), func(s *http.Server) error { return s.Serve(l) }, ""})
 	if ctx.Err() != nil {
 		<-supervised
@@ -304,39 +305,44 @@ func serve(ctx context.Context, servers ...server) error {
 	return err
 }
 
+// interfaces splits the -lan flag. The agent validates the names.
+func interfaces(list string) []string {
+	return strings.FieldsFunc(list, func(c rune) bool { return c == ',' || c == ' ' })
+}
+
 // arpLookup finds a LAN client's MAC address in the kernel's neighbour table.
-func arpLookup(path, device string) func(string) (string, error) {
+func arpLookup(path string, devices []string) func(string) (string, error) {
 	return func(ip string) (string, error) {
 		file, err := os.Open(path)
 		if err != nil {
 			return "", err
 		}
 		defer file.Close()
-		return findMAC(file, device, ip)
+		return findMAC(file, devices, ip)
 	}
 }
 
 // findMAC reads the format of /proc/net/arp.
-func findMAC(r io.Reader, device, ip string) (string, error) {
+func findMAC(r io.Reader, devices []string, ip string) (string, error) {
 	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
 		// IP address, HW type, Flags, HW address, Mask, Device
 		col := strings.Fields(scanner.Text())
-		if len(col) == 6 && col[0] == ip && col[5] == device && col[2] != "0x0" {
+		if len(col) == 6 && col[0] == ip && slices.Contains(devices, col[5]) && col[2] != "0x0" {
 			return col[3], nil
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return "", err
 	}
-	return "", fmt.Errorf("%s is not on %s", ip, device)
+	return "", fmt.Errorf("%s is not on %s", ip, strings.Join(devices, " or "))
 }
 
 func runWeb(ctx context.Context, args []string) error {
 	f := flag.NewFlagSet("web", flag.ExitOnError)
 	db := f.String("db", defaultDB, "database file")
 	socket := f.String("socket", "/run/netration/agent.sock", "agent control socket")
-	lan := f.String("lan", "lan0", "interface facing users")
+	lan := f.String("lan", "lan0", "interfaces facing users, as given to the agent")
 	url := f.String("url", "", "public address of the portal, such as https://portal.example.org:8443")
 	portalAddr := f.String("portal", ":8443", "portal listen address")
 	redirect := f.String("redirect", ":8080", "listen address for redirected HTTP")
@@ -378,7 +384,7 @@ func runWeb(ctx context.Context, args []string) error {
 			status, err := client.Status(ctx)
 			return status.Leases, err
 		}}
-	portal := &web.Portal{Sessions: sessions, URL: strings.TrimRight(*url, "/"), MACFor: arpLookup("/proc/net/arp", *lan)}
+	portal := &web.Portal{Sessions: sessions, URL: strings.TrimRight(*url, "/"), MACFor: arpLookup("/proc/net/arp", interfaces(*lan))}
 	vl := &logs.Server{Binary: *logServer, Dir: *logDir, Listen: *logAddr}
 	logging := &web.Logging{Store: st, Shipper: &logs.Shipper{Store: logs.Client{URL: "http://" + *logAddr}},
 		Server: vl, Events: client.Events, Location: location}

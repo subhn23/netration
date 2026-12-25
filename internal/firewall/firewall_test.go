@@ -1,6 +1,9 @@
 package firewall
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestNormalizeRejectsInjection(t *testing.T) {
 	bad := []Client{
@@ -20,11 +23,42 @@ func TestNormalizeRejectsInjection(t *testing.T) {
 }
 
 func TestRulesetValidatesConfig(t *testing.T) {
-	if _, err := Ruleset(Config{LAN: `lan0" accept`, WAN: "wan0", PortalPort: 8080}); err == nil {
-		t.Error("accepted a hostile interface name")
+	for _, lans := range [][]string{nil, {`lan0" accept`}, {"lan0", `x", "wan0`}, {"lan0", "lan0"}, {"wan0"},
+		{"lan0", ""}, {"nr-ifb"}, {"lan0\nflush ruleset"}} {
+		if _, err := Ruleset(Config{LANs: lans, WAN: "wan0", PortalPort: 8080}); err == nil {
+			t.Errorf("accepted LAN interfaces %q", lans)
+		}
 	}
-	if _, err := Ruleset(Config{LAN: "lan0", WAN: "wan0", PortalPort: 8080, LANPorts: []int{8443}}); err != nil {
+	if _, err := Ruleset(Config{LANs: []string{"lan0"}, WAN: "wan0", PortalPort: 8080, LANPorts: []int{8443}}); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestRulesetNetworksAndNAT(t *testing.T) {
+	one, err := Ruleset(Config{LANs: []string{"lan0"}, WAN: "wan0", PortalPort: 8080})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(one, `iifname "lan0" oifname "wan0"`) || !strings.Contains(one, "masquerade") || strings.Contains(one, "fib saddr") {
+		t.Errorf("one network:\n%s", one)
+	}
+	two, err := Ruleset(Config{LANs: []string{"lan0", "lan0.20"}, WAN: "wan0", PortalPort: 8080, SyslogPort: 5514, NoNAT: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`iifname { "lan0", "lan0.20" } oifname "wan0"`,
+		`oifname { "lan0", "lan0.20" } ct state established,related`,
+		`iifname { "lan0", "lan0.20" } fib saddr . iif oif missing drop`,
+		`iifname { "lan0", "lan0.20" } reject`,
+		`iifname { "lan0", "lan0.20" } udp dport 5514 accept`,
+	} {
+		if !strings.Contains(two, want) {
+			t.Errorf("missing %q in\n%s", want, two)
+		}
+	}
+	if strings.Contains(two, "masquerade") {
+		t.Error("NAT was not turned off")
 	}
 }
 

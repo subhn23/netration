@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/mail"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -270,7 +271,7 @@ func (a *Admin) network(w http.ResponseWriter, r *http.Request) {
 	}
 	a.page(w, r, "network.html", "Network", map[string]any{
 		"Local":  strings.Join(local, "\n"),
-		"Config": config, "Status": status, "UserOptions": options(choices), "Devices": devices})
+		"Ranges": rangeRows(config, status.Networks), "Config": config, "Status": status, "UserOptions": options(choices), "Devices": devices})
 }
 
 func (a *Admin) setDHCP(r *http.Request) error {
@@ -283,11 +284,24 @@ func (a *Admin) setDHCP(r *http.Request) error {
 	}
 	c := dhcp.Config{
 		Enabled:    r.PostFormValue("enabled") != "",
-		RangeStart: strings.TrimSpace(r.PostFormValue("range_start")),
-		RangeEnd:   strings.TrimSpace(r.PostFormValue("range_end")),
 		LeaseHours: hours,
 		LogQueries: r.PostFormValue("log_queries") != "",
 		PortalURL:  a.PortalURL,
+	}
+	// One pair of fields for each client network; a blank pair means no DHCP.
+	starts, ends := r.PostForm["range_start"], r.PostForm["range_end"]
+	if len(starts) != len(ends) {
+		return errors.New("enter the first and last address of the range")
+	}
+	var ranges []dhcp.Range
+	for i := range starts {
+		x := dhcp.Range{Start: strings.TrimSpace(starts[i]), End: strings.TrimSpace(ends[i])}
+		if x != (dhcp.Range{}) {
+			ranges = append(ranges, x)
+		}
+	}
+	if len(ranges) > 0 {
+		c.RangeStart, c.RangeEnd, c.More = ranges[0].Start, ranges[0].End, ranges[1:]
 	}
 	// Save only what the server accepted.
 	if err := a.DHCP.Apply(r.Context(), c); err != nil {
@@ -298,6 +312,45 @@ func (a *Admin) setDHCP(r *http.Request) error {
 		return err
 	}
 	return a.Sessions.Store.SetSetting(r.Context(), dhcpSetting, string(data))
+}
+
+type rangeRow struct{ Network, Start, End string }
+
+// rangeRows pairs each client network with its configured range. Ranges that
+// fit no network are still shown, so saving does not silently drop them.
+func rangeRows(c dhcp.Config, networks []dhcp.Network) []rangeRow {
+	rest := slices.Clone(c.Ranges())
+	var rows []rangeRow
+	for _, n := range networks {
+		row := rangeRow{Network: n.Interface}
+		if n.Gateway.IsValid() {
+			row.Network += ", " + n.Gateway.String()
+			if i := slices.IndexFunc(rest, func(x dhcp.Range) bool {
+				start, err := netip.ParseAddr(x.Start)
+				return err == nil && n.Gateway.Masked().Contains(start)
+			}); i >= 0 {
+				row.Start, row.End = rest[i].Start, rest[i].End
+				rest = slices.Delete(rest, i, i+1)
+			}
+		}
+		rows = append(rows, row)
+	}
+	for _, x := range rest {
+		// With one network, show it in that network's fields.
+		if i := slices.IndexFunc(rows, func(r rangeRow) bool { return r.Start == "" && r.End == "" }); i >= 0 && len(networks) == 1 {
+			rows[i].Start, rows[i].End = x.Start, x.End
+		} else {
+			rows = append(rows, rangeRow{Start: x.Start, End: x.End})
+		}
+	}
+	if len(rows) == 0 {
+		rows = []rangeRow{{}}
+	}
+	// One network needs no label.
+	if len(rows) == 1 {
+		rows[0].Network = ""
+	}
+	return rows
 }
 
 func (a *Admin) setLocal(r *http.Request) error {
