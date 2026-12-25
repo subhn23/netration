@@ -4,7 +4,7 @@
 
 A Linux gateway that makes users sign in before they reach the internet and limits data use by group. See [docs/DESIGN.md](docs/DESIGN.md).
 
-**Status: early development. Do not deploy it on a live network yet.** The unit, end-to-end and install tests (systemd, HTTPS with a private certificate, DHCP, reboot) pass in an Ubuntu VM on ARM64 with kernel 6.8. Real phones, access points, a publicly trusted certificate, x86 hardware and load have not been tested.
+**Status: early development. Do not deploy it on a live network yet.** The unit, end-to-end and install tests (systemd, HTTPS with a private certificate, DHCP, reboot) pass in ARM64 virtual machines running Ubuntu 24.04 (kernel 6.8) and Debian 13 (kernel 6.12). The x86-64 build compiles and passes `go vet` but has not been run. Other distributions, real phones, access points, a publicly trusted certificate, physical hardware and load have not been tested.
 
 ## What exists
 
