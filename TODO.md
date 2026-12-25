@@ -48,4 +48,4 @@
 - [ ] Check how fast logs fill the disk
 - [x] Put the project under git
 - [ ] Check the NetRation name against trademark registers
-- [ ] Speed-limited users are charged about 10% extra on short downloads (seen in `test/e2e.sh`)
+- [ ] Decide whether to charge speed-limited users for packets the limiter drops (about 6% extra on a 3 MB download at 8 Mbps)
