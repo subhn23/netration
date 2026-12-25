@@ -34,7 +34,7 @@ lease() {
 }
 
 logged() {
-    out=$(admin "http://127.0.0.1:9090/logs?format=csv&$1") && grep -q -- "$2" <<<"$out"
+    out=$(admin "http://127.0.0.1:9090/admin/logs?format=csv&$1") && grep -q -- "$2" <<<"$out"
 }
 
 setup() {
@@ -117,10 +117,10 @@ UNIT
     pass "services installed and started"
 
     admin -o /dev/null -d enabled=on -d range_start=10.20.0.10 -d range_end=10.20.0.200 -d lease_hours=8 \
-        http://127.0.0.1:9090/dhcp || die "DHCP could not be configured under systemd"
+        http://127.0.0.1:9090/admin/dhcp || die "DHCP could not be configured under systemd"
     admin -o /dev/null -d name=staff -d quota_gb=1 -d period=monthly -d devices=2 -d down_mbps=20 \
-        http://127.0.0.1:9090/groups
-    admin -o /dev/null -d username=asha -d password=install-user-password -d group=1 http://127.0.0.1:9090/users
+        http://127.0.0.1:9090/admin/groups
+    admin -o /dev/null -d username=asha -d password=install-user-password -d group=2 http://127.0.0.1:9090/admin/users
 
     lease || die "no DHCP lease"
     [ "$(sed -n 2p "$T/lease")" = 10.20.0.1 ] || die "the gateway was not given as DNS server"
@@ -162,7 +162,7 @@ verify() {
     wait_for online || die "the signed-in device was not restored"
     nft list map inet netration mark_down | grep -q 10.20.0 || die "the speed limit was not restored"
     pass "session and speed limit survive the reboot"
-    admin http://127.0.0.1:9090/users | grep -q asha || die "users were lost"
+    admin http://127.0.0.1:9090/admin/users | grep -q asha || die "users were lost"
     wait_for logged 'type=auth' 'signed in' || die "logs were lost in the reboot"
     pass "logs survive the reboot"
     portal -o /dev/null -X POST https://portal.example.org:8443/logout

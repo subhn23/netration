@@ -63,7 +63,7 @@ document.querySelectorAll('.tick-all').forEach((all) => {
 
 // On a narrow screen each row is shown as a block, so every cell needs to carry
 // its column's name.
-document.querySelectorAll('.scroll > table').forEach((table) => {
+document.querySelectorAll('.scroll > table, table.wide').forEach((table) => {
   const names = [...table.querySelectorAll('th')].map((th) => th.textContent.trim());
   if (!names.length) return;
   table.classList.add('stack-rows');

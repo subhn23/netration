@@ -43,7 +43,7 @@
 - [ ] Public HTTPS certificate for the sign-in page
 - [ ] Put local servers behind a different network so their traffic can be counted
 - [x] Try website blocking and http://netration.lan on Linux (`test/e2e.sh`, in a VM)
-- [ ] Rerun `test/install.sh` (not run since the screens were redesigned)
+- [x] Rerun `test/install.sh` (passes in an Ubuntu VM, 2026-12-25, after updating its admin URLs)
 - [ ] Test on the real hardware (ER7206, TL-SG1024DE, EAP500), on x86 and under load
 - [ ] Check how fast logs fill the disk
 - [x] Put the project under git
