@@ -16,6 +16,7 @@ A Linux gateway that makes users sign in before they reach the internet and limi
 | Admin screen: users, groups, online devices | Basic |
 | Speed limits per group and per user, slow down on exhaustion | Built, passes the end-to-end test |
 | DHCP and DNS managed from the admin screen | Built, passes the end-to-end test |
+| Several client networks, including VLANs; NAT can be turned off | Built, passes the end-to-end test |
 | Approved devices that skip sign in (printers, TVs) | Built, passes the end-to-end test |
 | Individual admin accounts, full, helpdesk and viewer roles | Built |
 | Live usage, reports, health, alerts, internet hours, guest vouchers | Built, not tried on a real gateway |
@@ -35,7 +36,7 @@ go test ./...
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o netration ./cmd/netration
 ```
 
-End-to-end test, as root on a disposable Linux VM with `nft`, `tc`, `curl`, `python3`, `dnsmasq`, `udhcpc` and `conntrack`, and a VictoriaLogs binary:
+End-to-end test, as root on a disposable Linux VM with `nft`, `ip`, `tc`, `curl`, `python3`, `dnsmasq`, `udhcpc` and `conntrack`, and a VictoriaLogs binary:
 
 ```sh
 sudo test/e2e.sh ./netration /path/to/victoria-logs
@@ -57,9 +58,39 @@ Use a dedicated Debian or Ubuntu machine. **Do not run Docker or another firewal
 2. Copy the binary to `/usr/local/bin/netration` and create the service account: `useradd --system --no-create-home --shell /usr/sbin/nologin netration`.
 3. Put the portal's certificate and key in `/etc/netration/tls/`, owned by `root:netration`, with mode 750 on the directory and 640 on the files.
 4. Put `NETRATION_ADMIN_PASSWORD=...` (12 characters or more) in `/etc/netration/web.env`, readable by root only.
-5. Give the LAN interface a static address, edit the interface names and portal address in `deploy/*.service`, copy them to `/etc/systemd/system/` and run `systemctl enable --now netration-agent netration-web`.
+5. Give each LAN interface a static address, edit the interface names and portal address in `deploy/*.service`, copy them to `/etc/systemd/system/` and run `systemctl enable --now netration-agent netration-web`.
 
 `test/install.sh` performs these steps on a disposable VM and checks the result across a reboot.
+
+**Upgrading:** copy the new `deploy/netration-agent.service` too, keeping your interface names. Earlier copies lack `CAP_KILL`, and with them saving the DHCP settings while DHCP is running hangs.
+
+## Several client networks
+
+Give both services the same list of interfaces, such as `-lan lan0,lan0.20,lan1`, in `deploy/*.service`. NetRation does not create interfaces: make VLAN (802.1Q) interfaces in the operating system, so that they exist and have a static IPv4 address at boot. The agent retries until every listed interface exists, and forwards nothing until then. Then restart both services and **save the Network page**, which shows an address range for each network. Until you save, the new networks have no DHCP or DNS. Save it again after removing a network too.
+
+Example with netplan, for VLAN 20 on `lan0`:
+
+```yaml
+network:
+  version: 2
+  ethernets:
+    lan0: {addresses: [10.20.0.1/22]}
+  vlans:
+    lan0.20: {id: 20, link: lan0, addresses: [10.40.0.1/24]}
+```
+
+- Sign-in, counting, speed limits, DHCP, DNS and website blocking work on every network. A user's quota, speed limit and device limit are shared by their devices on all of them.
+- **Client networks cannot reach each other**, signed in or not. There is no setting to allow it. Put shared servers and printers behind the WAN interface and list them as local networks.
+- Subnets must not overlap. Devices must be on the same layer 2 network as their gateway interface; clients behind another router are not supported.
+- Every network reaches the portal and `netration.lan` at the first interface's address.
+- A network with its range fields left empty gets DNS but no addresses.
+- A device is known by its MAC address, so one that joins two networks at once with the same address can be signed in on only one.
+- List a VLAN's parent interface only if it carries clients untagged. An unlisted interface forwards nothing, but NetRation does not restrict what reaches the gateway itself on it: do not give it an address on a client network.
+- With two or more networks, downloads are shaped on a virtual interface, `nr-ifb`, which needs the kernel's `ifb`, `act_mirred` and `cls_matchall` modules. One network is shaped on the LAN interface, as before.
+
+## Without NAT
+
+By default NetRation hides client addresses behind its WAN address. If the edge router does NAT itself, add `-nat=false` to the **agent** service. The router then needs a static route for every client network through NetRation's WAN address, and must NAT those networks; without both, clients get no internet. Devices on the WAN side still cannot open connections to clients. Restart the agent after changing this.
 
 ## Backup and restore
 
@@ -93,7 +124,7 @@ On the Groups page you can rename a group and change how often its quotas reset.
 
 ## DHCP
 
-The agent runs `dnsmasq` itself, so install only the program, not the distribution's service: `apt install dnsmasq-base`. Give the LAN interface a static address, then set the address range on the admin screen's Network page.
+The agent runs `dnsmasq` itself, so install only the program, not the distribution's service: `apt install dnsmasq-base`. Give each LAN interface a static address, then set the address ranges on the admin screen's Network page.
 
 ## Screens without Linux
 

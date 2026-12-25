@@ -1,13 +1,19 @@
 {{template "top" .}}{{with .Data}}
 <su-card>
   <div class="card-head"><h2>{{icon "network"}}DHCP and DNS</h2>
-    <span>{{if .Status.Running}}<su-tag status="success">Running</su-tag>{{else}}<su-tag status="error">Stopped</su-tag>{{end}} <span class="subtle">{{.Status.Subnet}}</span></span></div>
+    <span>{{if .Status.Running}}<su-tag status="success">Running</su-tag>{{else}}<su-tag status="error">Stopped</su-tag>{{end}} <span class="subtle">{{range $i, $n := .Status.Networks}}{{if $i}}, {{end}}{{if $n.Gateway.IsValid}}{{$n.Gateway}}{{else}}{{$n.Interface}} has no address{{end}}{{end}}</span></span></div>
   {{with .Status.Error}}<su-notification status="error" heading="DHCP problem">{{.}}</su-notification>{{end}}
   <form method="post" action="/admin/dhcp">
     <su-checkbox name="enabled"{{if .Config.Enabled}} checked{{end}}>Serve DHCP and DNS</su-checkbox>
+    {{$one := eq (len .Ranges) 1}}
+    {{range .Ranges}}
     <div class="fields">
-      <su-text-field label="First address" name="range_start" value="{{.Config.RangeStart}}" required></su-text-field>
-      <su-text-field label="Last address" name="range_end" value="{{.Config.RangeEnd}}" required></su-text-field>
+      <su-text-field label="First address{{with .Network}} ({{.}}){{end}}" name="range_start" value="{{.Start}}"{{if $one}} required{{end}}></su-text-field>
+      <su-text-field label="Last address" name="range_end" value="{{.End}}"{{if $one}} required{{end}}></su-text-field>
+    </div>
+    {{end}}
+    {{if not $one}}<p class="subtle">Leave both fields empty to give out no addresses on a network.</p>{{end}}
+    <div class="fields">
       <su-text-field class="narrow" label="Lease hours" name="lease_hours" value="{{.Config.LeaseHours}}" required></su-text-field>
     </div>
     <su-checkbox name="log_queries"{{if .Config.LogQueries}} checked{{end}}>Log DNS lookups (records which sites devices visit)</su-checkbox>

@@ -24,9 +24,9 @@ import (
 // Supervisor runs dnsmasq as a child process from a generated configuration,
 // restarting it if it stops.
 type Supervisor struct {
-	LAN string
-	Dir string    // holds the configuration and lease file; readable by dnsmasq
-	Log io.Writer // receives dnsmasq's log; standard error if nil
+	LANs []string
+	Dir  string    // holds the configuration and lease file; readable by dnsmasq
+	Log  io.Writer // receives dnsmasq's log; standard error if nil
 
 	name    string // of the configuration file; "dnsmasq.conf" if empty
 	filters []*Supervisor
@@ -46,13 +46,11 @@ func (s *Supervisor) conf() string {
 }
 func (s *Supervisor) leases() string { return filepath.Join(s.Dir, "dnsmasq.leases") }
 
-// Gateway returns the server's address and prefix on the LAN.
-func (s *Supervisor) Gateway() (netip.Prefix, error) { return s.gateway() }
-
-func (s *Supervisor) gateway() (netip.Prefix, error) {
-	iface, err := net.InterfaceByName(s.LAN)
+// address returns the server's address and prefix on an interface.
+func address(name string) (netip.Prefix, error) {
+	iface, err := net.InterfaceByName(name)
 	if err != nil {
-		return netip.Prefix{}, fmt.Errorf("interface %s: %w", s.LAN, err)
+		return netip.Prefix{}, fmt.Errorf("interface %s: %w", name, err)
 	}
 	addrs, err := iface.Addrs()
 	if err != nil {
@@ -63,7 +61,30 @@ func (s *Supervisor) gateway() (netip.Prefix, error) {
 			return p, nil
 		}
 	}
-	return netip.Prefix{}, fmt.Errorf("interface %s has no IPv4 address", s.LAN)
+	return netip.Prefix{}, fmt.Errorf("interface %s has no IPv4 address", name)
+}
+
+// networks returns every client network, all of which must have an address.
+func (s *Supervisor) networks() ([]Network, error) {
+	var out []Network
+	for _, name := range s.LANs {
+		p, err := address(name)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Network{name, p})
+	}
+	return out, disjoint(out)
+}
+
+// Subnets returns the server's address and prefix on each client network.
+func (s *Supervisor) Subnets() ([]netip.Prefix, error) {
+	networks, err := s.networks()
+	var out []netip.Prefix
+	for _, n := range networks {
+		out = append(out, n.Gateway)
+	}
+	return out, err
 }
 
 // Run keeps dnsmasq running while a configuration exists, until ctx ends.
@@ -166,11 +187,11 @@ func (s *Supervisor) Apply(ctx context.Context, c Config) error {
 		}
 		return nil
 	}
-	gateway, err := s.gateway()
+	networks, err := s.networks()
 	if err != nil {
 		return err
 	}
-	text, err := Render(c, s.LAN, gateway, s.leases())
+	text, err := Render(c, networks, s.leases())
 	if err != nil {
 		return err
 	}
@@ -212,7 +233,7 @@ func (s *Supervisor) Filter(ctx context.Context, lists [][]string) error {
 	if len(lists) == 0 {
 		return nil
 	}
-	gateway, err := s.gateway()
+	gateway, err := address(s.LANs[0])
 	if err != nil {
 		return err
 	}
@@ -226,7 +247,7 @@ func (s *Supervisor) Filter(ctx context.Context, lists [][]string) error {
 			s.filters = append(s.filters, &Supervisor{Dir: s.Dir, Log: s.Log, name: fmt.Sprintf("dnsmasq-filter%d.conf", i+1)})
 		}
 		f := s.filters[i]
-		text, err := RenderFilter(s.LAN, gateway.Addr(), firewall.FilterPort+i+1, string(main), domains)
+		text, err := RenderFilter(s.LANs, gateway.Addr(), firewall.FilterPort+i+1, string(main), domains)
 		if err != nil {
 			return err
 		}
@@ -249,8 +270,9 @@ func (s *Supervisor) Status(context.Context) (Status, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := Status{Running: s.running(), Error: s.lastErr}
-	if gateway, err := s.gateway(); err == nil {
-		st.Subnet = gateway.String()
+	for _, name := range s.LANs {
+		p, _ := address(name) // left unset if there is none
+		st.Networks = append(st.Networks, Network{name, p})
 	}
 	if !st.Running {
 		return st, nil

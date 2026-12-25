@@ -73,7 +73,7 @@ func Handler(fw firewall.Firewall, server DHCP, buffer *events.Buffer) http.Hand
 	})
 	mux.HandleFunc("PUT /dhcp", func(w http.ResponseWriter, r *http.Request) {
 		var c dhcp.Config
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&c); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&c); err != nil {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}

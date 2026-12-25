@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -138,8 +139,8 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 }
 
 // ParseConnection reads one line of "conntrack -E -e NEW". It keeps only
-// connections from the client network to somewhere other than the gateway.
-func ParseConnection(line string, lan netip.Prefix, now time.Time) (Event, bool) {
+// connections from a client network to somewhere outside all of them.
+func ParseConnection(line string, lans []netip.Prefix, now time.Time) (Event, bool) {
 	fields := strings.Fields(line)
 	var proto string
 	got := map[string]string{}
@@ -154,8 +155,11 @@ func ParseConnection(line string, lan netip.Prefix, now time.Time) (Event, bool)
 	}
 	src, err1 := netip.ParseAddr(got["src"])
 	dst, err2 := netip.ParseAddr(got["dst"])
-	if proto == "" || err1 != nil || err2 != nil || !lan.Masked().Contains(src) ||
-		lan.Masked().Contains(dst) || dst.IsMulticast() || !dst.IsGlobalUnicast() {
+	client := func(a netip.Addr) bool {
+		return slices.ContainsFunc(lans, func(p netip.Prefix) bool { return p.Masked().Contains(a) })
+	}
+	if proto == "" || err1 != nil || err2 != nil || !client(src) ||
+		client(dst) || dst.IsMulticast() || !dst.IsGlobalUnicast() {
 		return Event{}, false
 	}
 	msg := proto + " to " + dst.String()
@@ -170,9 +174,9 @@ func ParseConnection(line string, lan netip.Prefix, now time.Time) (Event, bool)
 
 // WatchConnections records new connections until ctx ends. It needs the
 // conntrack program and CAP_NET_ADMIN.
-func (b *Buffer) WatchConnections(ctx context.Context, lan func() (netip.Prefix, error)) {
+func (b *Buffer) WatchConnections(ctx context.Context, lans func() ([]netip.Prefix, error)) {
 	for ctx.Err() == nil {
-		err := b.watch(ctx, lan)
+		err := b.watch(ctx, lans)
 		if ctx.Err() != nil {
 			return
 		}
@@ -185,8 +189,8 @@ func (b *Buffer) WatchConnections(ctx context.Context, lan func() (netip.Prefix,
 	}
 }
 
-func (b *Buffer) watch(ctx context.Context, lan func() (netip.Prefix, error)) error {
-	network, err := lan()
+func (b *Buffer) watch(ctx context.Context, lans func() ([]netip.Prefix, error)) error {
+	networks, err := lans()
 	if err != nil {
 		return err
 	}
@@ -204,7 +208,7 @@ func (b *Buffer) watch(ctx context.Context, lan func() (netip.Prefix, error)) er
 	b.setConnError("")
 	s := bufio.NewScanner(out)
 	for s.Scan() {
-		if e, ok := ParseConnection(s.Text(), network, time.Now()); ok {
+		if e, ok := ParseConnection(s.Text(), networks, time.Now()); ok {
 			b.Add(e)
 		}
 	}

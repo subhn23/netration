@@ -24,6 +24,8 @@ NetRation is an open-source gateway, written in Go, that makes users log in befo
 ISP modem ── wan0 [ NetRation server ] lan0 ── core switch ── switches ── APs ── users
 ```
 
+The client side may be several interfaces or VLANs, and the edge router may do the NAT: see "Several client networks" at the end.
+
 | Network | Example | Contents |
 |---|---|---|
 | Client LAN | 10.20.0.0/22 | Users, wired and wireless. Gateway, DHCP and DNS are 10.20.0.1 |
@@ -270,3 +272,20 @@ Reported on 2026-12-24. This replaces the assumption in section 1 that the switc
 ## Local and internet traffic
 
 Added 2026-12-24. Admins list the local IPv4 networks (setting `local_networks`, nft set `local_nets`). They are reached through the WAN interface, such as servers behind the edge router. Each signed-in device is in `local_up`/`local_down`, and also in `auth_up`/`auth_down` when it may use the internet, so the two are counted apart. Local speed classes are the user's ID plus 0x8000. A user's oldest sessions get the internet, up to the group's limit. Traffic within the user subnet never reaches the server and cannot be counted.
+
+## Several client networks
+
+Added 2026-12-25. Both processes take `-lan` as a list of interfaces; VLAN interfaces are ordinary interfaces to NetRation, which never creates them. Routed (non-adjacent) clients, bridge mode, IPv6 and multiple WANs remain out of scope.
+
+**One table, one DNS and DHCP server.** The nft rules match the set of LAN interfaces. Sessions, counters and marks stay keyed by address, which is why subnets must not overlap. One dnsmasq listens on all networks, with a tagged range, router and DNS option per network. Names such as the portal's resolve to the first network's gateway address for everyone; it is an address of the gateway itself, so every network reaches it through its own default route.
+
+**Isolation.** The forward chain accepts only LAN to WAN and replies from WAN to LAN, so traffic between client networks is rejected. This is the safe default: nothing between networks could avoid sign-in or counting, and there is no option to open it. With several networks a reverse-path check also drops packets whose source address does not belong to the interface they arrived on, so a session cannot be used from another network.
+
+**Download limits.** A user's tc class limits one interface. A class per LAN interface would let a user with devices on N networks download at N times their limit. Instead, with two or more networks, each LAN interface redirects the IPv4 packets it is about to send to one `ifb` device (`nr-ifb`), which holds the download classes; the packet keeps its mark, is shaped, and returns to its interface. One limit therefore covers all of a user's devices. The costs: the `ifb`, `act_mirred` and `cls_matchall` modules are needed; all client downloads pass through one queue, which has not been load tested; and the LAN interface's own queueing now sits after that one. A single network keeps the earlier layout with no `ifb`. Uploads need none of this, as they are all shaped on the WAN interface. The `ifb` device is left in place when going back to one network, so that no interface is ever left redirecting to a missing device.
+
+Replacing an interface (deleting and creating a VLAN interface again) removes its redirect, and its downloads are unlimited until the agent restarts.
+
+**Settings.** The stored DHCP settings keep their old fields for the first range and add `more_ranges` for the others, so nothing is migrated. A range belongs to whichever network's subnet contains it, so reordering `-lan` does not move ranges.
+
+**NAT.** `-nat=false` omits the masquerade chain and changes nothing else. Enforcement and counting happen in the forward chain, which never depended on NAT. Upload classes are still chosen by mark.
+

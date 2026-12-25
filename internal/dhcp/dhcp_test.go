@@ -8,18 +8,21 @@ import (
 )
 
 var (
-	gateway = netip.MustParsePrefix("10.20.0.1/22")
-	good    = Config{Enabled: true, RangeStart: "10.20.0.10", RangeEnd: "10.20.3.250", LeaseHours: 8,
+	one  = []Network{{"lan0", netip.MustParsePrefix("10.20.0.1/22")}}
+	two  = append(one[:1:1], Network{"lan0.20", netip.MustParsePrefix("10.30.0.1/24")})
+	good = Config{Enabled: true, RangeStart: "10.20.0.10", RangeEnd: "10.20.3.250", LeaseHours: 8,
 		PortalURL: "https://portal.example.org:8443"}
 )
 
 func TestRender(t *testing.T) {
-	out, err := Render(good, "lan0", gateway, "/tmp/leases")
+	out, err := Render(good, one, "/tmp/leases")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"dhcp-range=10.20.0.10,10.20.3.250,255.255.252.0,8h\n",
+		"interface=lan0\n",
+		"dhcp-range=set:net0,10.20.0.10,10.20.3.250,255.255.252.0,8h\n",
+		"dhcp-option=tag:net0,option:router,10.20.0.1\n",
 		"address=/portal.example.org/10.20.0.1\n",
 		`dhcp-option=114,"https://portal.example.org:8443/api/captive"`,
 	} {
@@ -44,9 +47,51 @@ func TestRenderRejects(t *testing.T) {
 	} {
 		c := good
 		change(&c)
-		if _, err := Render(c, "lan0", gateway, "/tmp/leases"); err == nil {
+		if _, err := Render(c, one, "/tmp/leases"); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func TestRenderNetworks(t *testing.T) {
+	c := good
+	c.More = []Range{{"10.30.0.50", "10.30.0.60"}}
+	out, err := Render(c, two, "/tmp/leases")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"interface=lan0\ninterface=lan0.20\n",
+		"dhcp-range=set:net1,10.30.0.50,10.30.0.60,255.255.255.0,8h\n",
+		"dhcp-option=tag:net1,option:router,10.30.0.1\n",
+		"dhcp-option=tag:net1,option:dns-server,10.30.0.1\n",
+		"address=/netration.lan/10.20.0.1\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	// A network without a range gets no DHCP.
+	out, err = Render(good, two, "/tmp/leases")
+	if err != nil || !strings.Contains(out, "no-dhcp-interface=lan0.20\n") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	for name, more := range map[string]Range{
+		"two in one network": {"10.20.1.1", "10.20.1.9"},
+		"across networks":    {"10.30.0.50", "10.20.0.60"},
+		"on no network":      {"10.40.0.50", "10.40.0.60"},
+		"its gateway":        {"10.30.0.1", "10.30.0.60"},
+		"half":               {"10.30.0.50", ""},
+		"injected":           {"10.30.0.50", "10.30.0.60\nlog-queries"},
+	} {
+		c.More = []Range{more}
+		if _, err := Render(c, two, "/tmp/leases"); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	overlapping := append(one[:1:1], Network{"lan1", netip.MustParsePrefix("10.20.1.1/24")})
+	if _, err := Render(good, overlapping, "/tmp/leases"); err == nil {
+		t.Error("overlapping subnets were accepted")
 	}
 }
 

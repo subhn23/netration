@@ -12,6 +12,7 @@ import (
 	"log"
 	"math/rand/v2"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"sync"
@@ -107,7 +108,8 @@ var leases = []dhcp.Lease{
 func (n *network) Apply(context.Context, dhcp.Config) error { return nil }
 
 func (n *network) Status(context.Context) (dhcp.Status, error) {
-	return dhcp.Status{Running: true, Subnet: "10.20.0.1/22", Leases: leases}, nil
+	return dhcp.Status{Running: true, Leases: leases,
+		Networks: []dhcp.Network{{Interface: "lan0", Gateway: netip.MustParsePrefix("10.20.0.1/22")}}}, nil
 }
 
 func seed(ctx context.Context, st *store.Store) error {

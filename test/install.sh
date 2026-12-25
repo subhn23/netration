@@ -118,6 +118,9 @@ UNIT
 
     admin -o /dev/null -d enabled=on -d range_start=10.20.0.10 -d range_end=10.20.0.200 -d lease_hours=8 \
         http://127.0.0.1:9090/admin/dhcp || die "DHCP could not be configured under systemd"
+    # Saving again has to stop the running dnsmasq, which is another user's.
+    admin -o /dev/null -d enabled=on -d range_start=10.20.0.10 -d range_end=10.20.0.200 -d lease_hours=8 \
+        http://127.0.0.1:9090/admin/dhcp || die "DHCP settings could not be changed under systemd"
     admin -o /dev/null -d name=staff -d quota_gb=1 -d period=monthly -d devices=2 -d down_mbps=20 \
         http://127.0.0.1:9090/admin/groups
     admin -o /dev/null -d username=asha -d password=install-user-password -d group=2 http://127.0.0.1:9090/admin/users
